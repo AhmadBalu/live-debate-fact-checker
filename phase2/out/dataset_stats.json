@@ -1,0 +1,96 @@
+{
+  "dev": {
+    "split": "dev",
+    "n": 500,
+    "labels": {
+      "Refuted": 305,
+      "Supported": 122,
+      "Not Enough Evidence": 35,
+      "Conflicting Evidence/Cherrypicking": 38
+    },
+    "label_pct": {
+      "Refuted": 61.0,
+      "Supported": 24.4,
+      "Not Enough Evidence": 7.0,
+      "Conflicting Evidence/Cherrypicking": 7.6
+    },
+    "words_mean": 17.4,
+    "words_median": 16.0,
+    "words_p95": 31.0,
+    "words_max": 66,
+    "questions_mean": 2.57,
+    "answers_mean": 2.8,
+    "sources_mean": 2.19,
+    "sources_zero": 0,
+    "evidence_chars_mean": 749.0,
+    "evidence_chars_median": 676.5,
+    "evidence_chars_max": 1793,
+    "empty_evidence": 9,
+    "with_speaker": 382,
+    "speaker_pct": 76.4,
+    "claim_types": {
+      "Event/Property Claim": 307,
+      "Numerical Claim": 119,
+      "Quote Verification": 69,
+      "Causal Claim": 54,
+      "Position Statement": 29
+    },
+    "countries": {
+      "US": 251,
+      "IN": 59,
+      "NG": 52,
+      "unknown": 50,
+      "GB": 16,
+      "NZ": 11,
+      "ZA": 10,
+      "CA": 7
+    }
+  },
+  "train": {
+    "split": "train",
+    "n": 3068,
+    "labels": {
+      "Supported": 849,
+      "Refuted": 1742,
+      "Conflicting Evidence/Cherrypicking": 195,
+      "Not Enough Evidence": 282
+    },
+    "label_pct": {
+      "Supported": 27.7,
+      "Refuted": 56.8,
+      "Conflicting Evidence/Cherrypicking": 6.4,
+      "Not Enough Evidence": 9.2
+    },
+    "words_mean": 17.0,
+    "words_median": 15.0,
+    "words_p95": 33.0,
+    "words_max": 73,
+    "questions_mean": 2.6,
+    "answers_mean": 2.76,
+    "sources_mean": 2.1,
+    "sources_zero": 0,
+    "evidence_chars_mean": 750.0,
+    "evidence_chars_median": 656,
+    "evidence_chars_max": 1802,
+    "empty_evidence": 22,
+    "with_speaker": 2374,
+    "speaker_pct": 77.4,
+    "claim_types": {
+      "Event/Property Claim": 1772,
+      "Numerical Claim": 1035,
+      "Causal Claim": 353,
+      "Quote Verification": 295,
+      "Position Statement": 238
+    },
+    "countries": {
+      "US": 1210,
+      "IN": 345,
+      "unknown": 336,
+      "GB": 243,
+      "KE": 233,
+      "NG": 195,
+      "ZA": 152,
+      "PH": 47
+    }
+  }
+}

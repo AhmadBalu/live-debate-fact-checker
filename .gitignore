@@ -1,0 +1,22 @@
+# python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# secrets — never commit
+.env
+*.key
+*.pem
+
+# experiment scratch
+phase2/out/cache.jsonl
+phase2/out/ledger.jsonl
+*.log
+
+# os / editor
+.DS_Store
+.idea/
+.vscode/

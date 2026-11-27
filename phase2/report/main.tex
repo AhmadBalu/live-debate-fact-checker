@@ -1,0 +1,1073 @@
+% =====================================================================
+%  Phase 2 -- Implementation
+%  Live Debate Fact-Checker / Multi-Agent Claim Verification
+%
+%  Team: Faisal Alkhalili, Ahmad Balubaid, Mohammed Fouad
+%  Course: NLP, Effat University
+%
+%  Build: pdflatex main && pdflatex main && pdflatex main
+%  (no BibTeX: the reference list is short and hand-authored in thebibliography)
+% =====================================================================
+\documentclass[11pt]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[margin=1in]{geometry}
+\usepackage{microtype}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage{tabularx}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usepackage{enumitem}
+\usepackage{natbib}
+\usepackage{hyperref}
+\usepackage[font=small,labelfont=bf,skip=4pt]{caption}
+\usepackage{titlesec}
+
+\bibliographystyle{plainnat}
+\hypersetup{colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black,citecolor=blue!50!black}
+\setlength{\tabcolsep}{4pt}
+\setlist[itemize]{leftmargin=1.4em,itemsep=1pt,topsep=2pt}
+\setlist[enumerate]{leftmargin=1.6em,itemsep=1pt,topsep=2pt}
+
+% numeric-status convention carried over from the Phase 1 proposal:
+%   \meas{}  = measured by a run in this report (reproducible from the code)
+%   \rep{}   = reported by published work, cited
+\newcommand{\meas}[1]{#1}
+\newcommand{\rep}[1]{#1}
+
+\titleformat{\section}{\large\bfseries}{\thesection}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.5em}{}
+
+\title{\textbf{Phase 2 --- Implementation}\\[2pt]
+\large Live Debate Fact-Checking with a Multi-Agent Orchestrator:\\
+Dataset, Preprocessing, Experiments, and Evaluation}
+\author{Faisal Alkhalili \and Ahmad Balubaid \and Mohammed Fouad\\
+\small Effat University --- NLP Course Project}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This report implements and evaluates the verification stage of the live debate fact-checker
+proposed in Phase~1. The system is evaluated on \textbf{AVeriTeC}, the real-world claim
+verification benchmark identified in the Phase~1 literature review as the appropriate
+foundation, comprising \meas{500} development and \meas{3,068} training claims annotated by
+professional fact-checkers. Four experimental conditions isolate the contributions that the
+literature review predicted to matter: closed-book reasoning, verification over the
+annotated evidence by a single agent, verification over the same evidence by a three-agent
+Pro/Con/Judge debate, and verification over \emph{mismatched} evidence that simulates a
+retrieval failure. Results show that evidence dominates every other factor: supplying the
+annotated evidence raises accuracy from \meas{0.487} to \meas{0.707} (McNemar
+$p=1.4\times10^{-15}$), whereas supplying evidence belonging to a different claim collapses
+nominal accuracy to \meas{0.078}. The failure mode is nevertheless informative rather than
+dangerous: in \meas{97.8\%} of mismatched-evidence cases the model emits
+\textsc{Not Enough Evidence} instead of a confident wrong verdict. Multi-agent debate did not
+improve on the single agent (see \S\ref{sec:results}), which contradicts the optimistic
+reading of the multi-agent literature and is reported as such. The report also documents the
+class imbalance problem: macro-F1 (\meas{0.547}) is far below accuracy because the model
+defaults to the majority \textsc{Refuted} class and almost never predicts
+\textsc{Conflicting}, the rarest and hardest label.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+
+\section{Introduction}
+
+Phase~1 established the design of a live debate fact-checker and identified five gaps in the
+literature; the decisive one for implementation is that no published system evaluates
+agentic verification \emph{under a real evidence-retrieval regime on real-world claims}. This
+report implements the verification stage of that design and measures it.
+
+Two scoping decisions were made before any code was written, and both are consequences of the
+evidence rather than of convenience:
+
+\begin{enumerate}
+\item \textbf{The verification stage is evaluated in isolation from the live audio front end.}
+The Phase~1 analysis derived that hosted ASR forces a chunk interval of at least
+\rep{5}\,s, which places the transcription stage outside the part of the pipeline that this
+report can usefully test. The questions that remain open --- does evidence help, does
+multi-agent debate help, what happens when retrieval is wrong --- are all answerable with a
+text claim as the input, and answerable more precisely, because the text interface removes
+ASR error as a confound.
+\item \textbf{The evaluation uses a real annotated benchmark, not self-collected data.}
+AVeriTeC \citep{schlichtkrull-etal-2023-averitec} was identified in Phase~1 as the appropriate
+foundation because its claims were checked by professional fact-checkers, its evidence is
+annotated with source URLs, and it enforces a temporal guarantee (evidence predates the
+claim). Building a comparable resource is out of scope for a course project, and a small
+self-labelled set would not support the statistical claims this report makes.
+\end{enumerate}
+
+Section~\ref{sec:dataset} defines the dataset, Section~\ref{sec:preprocess} documents the
+preprocessing, Section~\ref{sec:design} states the experimental design, and
+Sections~\ref{sec:results}--\ref{sec:discussion} report and interpret the results. All source
+code is reproducible from the repository described in Appendix~\ref{app:repro}.
+
+\section{Dataset}
+\label{sec:dataset}
+
+\subsection{Source and provenance}
+
+The dataset is \textbf{AVeriTeC}, introduced by \citet{schlichtkrull-etal-2023-averitec} and
+used as the basis of the AVeriTeC shared task \citep{schlichtkrull-etal-2024-automated}. It
+consists of claims that were actually checked by professional fact-checking organisations,
+rather than claims constructed to be checkable against Wikipedia as in FEVER
+\citep{thorne-etal-2018-fever}. Each claim is annotated with
+
+\begin{itemize}
+\item a \emph{verdict label} from a four-way scheme (Table~\ref{tab:labels});
+\item a set of \emph{question--answer pairs} that decompose the verification into sub-questions;
+\item for each answer, a \emph{source URL} and an answer type (boolean, extractive, abstractive,
+      or unanswerable);
+\item a short written \emph{justification} explaining how the answers combine into the verdict.
+\end{itemize}
+
+The files were retrieved from the official repository and are byte-identical to the released
+distribution; \texttt{data/dev.json} is \meas{1{,}785{,}475} bytes and
+\texttt{data/train.json} is \meas{10{,}184{,}813} bytes.
+
+\subsection{Composition}
+
+Table~\ref{tab:dataset} summarises the two splits. The development split is the evaluation
+set for every experiment in this report; the training split is provided for completeness and
+is \emph{not} used for any supervised fitting, because all conditions are zero-shot prompting.
+
+\begin{table}[t]
+\centering
+\small
+\caption{Composition of the two AVeriTeC splits. All values measured from the released files.}
+\label{tab:dataset}
+\begin{tabular}{@{}lrr@{}}
+\toprule
+\textbf{Property} & \textbf{dev} & \textbf{train} \\
+\midrule
+Claims & \meas{500} & \meas{3{,}068} \\
+Claim length, mean words & \meas{17.4} & \meas{17.0} \\
+Claim length, median words & \meas{16} & \meas{15} \\
+Claim length, 95th percentile & \meas{31} & \meas{33} \\
+Claim length, maximum & \meas{66} & \meas{73} \\
+Sub-questions per claim, mean & \meas{2.57} & \meas{2.60} \\
+Answers per claim, mean & \meas{2.80} & \meas{2.76} \\
+Distinct source URLs per claim, mean & \meas{2.19} & \meas{2.10} \\
+Claims with at least one source URL & \meas{500} & \meas{3{,}068} \\
+Claims naming a speaker & \meas{382 (76.4\%)} & \meas{2{,}374 (77.4\%)} \\
+Assembled evidence, mean characters & \meas{749} & \meas{750} \\
+Assembled evidence, maximum characters & \meas{1{,}793} & \meas{1{,}802} \\
+Claims whose evidence assembled to nothing & \meas{9} & \meas{22} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Label distribution and its consequences}
+
+The label distribution (Table~\ref{tab:labels}) is strongly skewed and this shapes everything
+that follows. In the development split, \meas{61.0\%} of claims are \textsc{Refuted} and only
+\meas{7.6\%} are \textsc{Conflicting}, so a trivial classifier that always answers
+\textsc{Refuted} would score \meas{0.610} accuracy while being useless. Accuracy alone is
+therefore not a sufficient measure in this task, and every result below is reported alongside
+macro-F1, which weights the four classes equally.
+
+\begin{table}[t]
+\centering
+\small
+\caption{Label scheme, definitions, and distribution. Definitions follow the shared task.}
+\label{tab:labels}
+\begin{tabularx}{\textwidth}{@{}p{0.20\textwidth}Xrr@{}}
+\toprule
+\textbf{Label} & \textbf{Definition} & \textbf{dev} & \textbf{train} \\
+\midrule
+\textsc{Supported} & The evidence supports the claim. & \meas{122 (24.4\%)} & \meas{849 (27.7\%)} \\
+\textsc{Refuted} & The evidence refutes the claim. & \meas{305 (61.0\%)} & \meas{1{,}742 (56.8\%)} \\
+\textsc{Not Enough Evidence} & The evidence is insufficient to decide. & \meas{35 (7.0\%)} & \meas{282 (9.2\%)} \\
+\textsc{Conflicting} & The evidence both supports and refutes the claim, or the claim cherry-picks from it. & \meas{38 (7.6\%)} & \meas{195 (6.4\%)} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Heterogeneity relevant to the project}
+
+Two properties of the corpus bear directly on whether results transfer to Arabic debate
+fact-checking, and both are reported because they bound the external validity of everything in
+this report.
+
+\paragraph{Geography.} The corpus is dominated by the United States
+(\meas{251} of \meas{500} claims), followed by India (\meas{59}), Nigeria (\meas{52}), and a
+long tail of \meas{16} further countries; \meas{50} claims have no country code. There are
+\meas{0} Arabic-language claims.
+
+\paragraph{Claim type.} AVeriTeC tags claim types, and the distribution is uneven:
+\meas{307} event/property claims, \meas{119} numerical claims, \meas{69} quote verifications,
+\meas{54} causal claims, and \meas{29} position statements. Numerical claims are the class that
+a debate fact-checker most needs to handle well and the class where retrieval of authoritative
+statistics is hardest.
+
+\subsection{What this dataset cannot provide}
+
+Three absences must be stated plainly, because they are the difference between what this report
+measures and what the project ultimately claims.
+
+\begin{enumerate}
+\item \textbf{No audio.} AVeriTeC supplies written claims and written evidence. It cannot
+      measure transcription error, speaker attribution, chunk latency, or streaming behaviour.
+      Every latency number in this report is therefore an \emph{LLM call} latency, not an
+      end-to-end speech-to-verdict latency.
+\item \textbf{No Arabic.} The corpus is English. The Arabic condition in
+      Section~\ref{sec:design} is a \emph{translation probe}, not native Arabic evaluation, and
+      is reported under that label.
+\item \textbf{Gold evidence is annotated, not retrieved.} The question--answer pairs are the
+      output of a human fact-checking process. Using them directly is an oracle condition; it
+      measures the verifier, not the retriever. This is stated in every table caption where it
+      applies.
+\end{enumerate}
+
+\section{Preprocessing}
+\label{sec:preprocess}
+
+The raw files are nested JSON. Preprocessing converts them into a flat record per claim with
+three evidence views. The implementation is \texttt{src/prepare\_data.py}; each step below is
+performed on every record.
+
+\subsection{Text normalisation}
+
+Claims, questions, answers, and justifications are normalised with Unicode NFKC, soft hyphens
+are removed, and all runs of whitespace are collapsed to single spaces. Punctuation is
+deliberately \emph{retained}: verdict reasoning depends on negation and on quantities, and
+stripping punctuation destroys both. Case is not folded, because proper nouns carry the
+entity information the verifier needs. The transformation is measurably non-destructive: on
+the \meas{500} development claims, \meas{0} become empty and \meas{0} change length by more
+than two characters (maximum change: \meas{2}). Across the full \meas{3{,}568} claims,
+\meas{1} train claim becomes empty and \meas{1} changes by more than two characters
+(maximum change: \meas{3}); both are retained, since dropping them would alter the official
+split.
+
+\subsection{Evidence assembly}
+
+Each claim's question--answer pairs are flattened into a single evidence block of the form
+
+\begin{quote}\small\ttfamily
+- Q: \textit{question text}\\
+\hspace*{1em}A: \textit{answer text 1} | \textit{answer text 2} [source: \textit{url}]
+\end{quote}
+
+Three decisions are embedded here. First, answers are joined with \texttt{|} rather than
+newlines so that a single question with several answers stays visibly one unit. Second, the
+source URL is appended to the answer it supports, which makes the citation checkable and lets
+the prompt require the model to reason over sourced text. Third, the block is hard-truncated
+at \meas{1{,}800} characters. The development split never reaches the cap (observed maximum
+\meas{1{,}793}), so no development claim is truncated; one training claim was over budget
+before the cap was enforced and is now truncated. The mean assembled block on the development
+split is \meas{749} characters and the median \meas{676}, so prompts are small and the cost per
+call is low.
+
+\subsection{URL cleaning}
+
+Archived URLs of the form \texttt{web.archive.org/web/\textit{timestamp}/} are unwrapped so
+that the citation shown is the origin URL. URLs that do not begin with \texttt{http} are
+dropped. This matters for the report's claim that a verdict can be traced to a real source,
+and the coverage is measured rather than assumed: \meas{1{,}278} of \meas{1{,}399} answers on
+the development split carry a usable URL after cleaning, and \meas{8{,}824} of \meas{9{,}878}
+across both splits. \meas{14} development claims and \meas{91} train claims have \emph{no}
+usable source; they are not discarded, because the \textsc{Not Enough Evidence} label exists
+precisely for the case where the evidence does not settle the question, and removing them
+would inflate the measured accuracy.
+
+\subsection{Label mapping}
+
+The four canonical labels are used unchanged for scoring, and a compact single-token alias is
+used inside prompts (\textsc{Supported} $\rightarrow$ \texttt{SUPPORTED}, and so on) so that a
+long fourth label such as \emph{Conflicting Evidence/Cherrypicking} cannot be mangled by the
+model. The alias is mapped back before any metric is computed, and the parser accepts the
+canonical strings, the aliases, and the loose surface forms that models actually emit
+(\texttt{CHERRY-PICK}, \texttt{NOT ENOUGH}, and similar). The parser first attempts strict
+JSON extraction, then falls back to a longest-match scan of the reply, and finally falls back
+to the model's reasoning trace when the content field is empty. Unparsed replies are counted
+and reported rather than silently dropped.
+
+\subsection{Three evidence views per claim}
+\label{sec:views}
+
+The central preprocessing decision is that every claim is materialised three times, differing
+only in its evidence:
+
+\begin{table}[t]
+\centering
+\small
+\caption{The three evidence views built for every claim. The noisy view is a deliberate
+permutation of the corpus, not a corruption of any single record.}
+\label{tab:views}
+\begin{tabularx}{\textwidth}{@{}p{0.13\textwidth}p{0.30\textwidth}X@{}}
+\toprule
+\textbf{View} & \textbf{Content} & \textbf{What it measures} \\
+\midrule
+\texttt{oracle} & The claim's own annotated Q\&A evidence, with source URLs & Verification quality given correct evidence: the verifier's upper bound \\
+\texttt{noisy} & The annotated evidence of a \emph{different} claim, drawn from the same label class & Behaviour when retrieval returns plausible but wrong evidence: the retrieval-failure condition \\
+\texttt{none} & The empty string & Verification from parametric knowledge alone: the no-retrieval floor \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The noisy view deserves justification. A naive implementation would pair a claim with evidence
+from a random other claim, which confounds two effects. Drawing the donor from the
+\emph{same label class} holds the verdict label constant, so any change in behaviour is
+attributable to topic mismatch rather than to label mismatch. The donor assignment is
+deterministic under a fixed seed (\texttt{20261020}) and excludes self-pairing, so the
+condition is reproducible. Nine development claims have no assembled evidence and are therefore
+identical across the oracle and noisy views; they are retained so that the paired analysis uses
+the same 500 claims in every condition.
+
+\subsection{Integrity checks}
+
+Four checks run on every prepared record and are asserted in the build, not assumed:
+every record carries a non-empty claim; every record carries a label in the four-way scheme;
+the oracle and noisy views never share an identical non-empty evidence string for the same
+claim unless the claim is one of the nine with no evidence; and the assembled evidence never
+exceeds the \meas{1{,}800}-character budget. Any violation aborts preparation, so a silent
+corpus corruption cannot propagate into the experiments.\section{Experimental Design}
+\label{sec:design}
+
+\subsection{Hypotheses derived from the literature review}
+
+Phase~1 did not simply assert that multi-agent verification is better; it identified the
+claims in the literature that a live system would depend on, and marked which had never been
+tested under a retrieval regime. Each condition below exists to test one of those claims.
+
+\begin{table}[t]
+\centering
+\small
+\caption{Hypotheses, the conditions that test them, and the prior work that motivates each.}
+\label{tab:hyp}
+\begin{tabularx}{\textwidth}{@{}p{0.05\textwidth}p{0.40\textwidth}p{0.14\textwidth}X@{}}
+\toprule
+\textbf{ID} & \textbf{Hypothesis} & \textbf{Test} & \textbf{Motivation} \\
+\midrule
+H1 & Supplying annotated evidence improves verdict accuracy over closed-book reasoning. &
+C2 vs C1 & Evidence retrieval is the dominant error source \citep{guo-etal-2022-survey} \\
+H2 & A retrieval failure is the dominant failure mode: wrong evidence damages accuracy far
+more than having no evidence at all. &
+C4 vs C2, C4 vs C1 & Real-world evidence quality bounds performance
+\citep{schlichtkrull-etal-2023-averitec,akhtar-etal-2024-ev2r} \\
+H3 & Role-specialised multi-agent debate (Pro/Con/Judge) improves on a single agent given the
+same evidence, at three times the call count. &
+C3 vs C2 & Multi-agent debate reduces hallucination offline
+\citep{nguyen-etal-2026-debating,he-etal-2026-debating,gawas-2026-insightswarm} \\
+H4 & Verification degrades when the claim and evidence are in Arabic rather than English. &
+C5 vs C2 & Arabic remains under-resourced \citep{elsetohy-etal-2025-arfake,saad-etal-2026-algorithmic} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Conditions}
+
+Table~\ref{tab:conditions} defines the five conditions. Every condition uses the same model,
+the same temperature, and the same output schema; only the information supplied and the number
+of agents differ, so that differences in outcome are attributable to the manipulation.
+
+\begin{table}[t]
+\centering
+\small
+\caption{The five experimental conditions. ``Calls'' is the number of model invocations per
+claim, which is the cost proxy used in place of wall-clock latency.}
+\label{tab:conditions}
+\begin{tabularx}{\textwidth}{@{}p{0.06\textwidth}p{0.16\textwidth}p{0.09\textwidth}X@{}}
+\toprule
+\textbf{ID} & \textbf{Name} & \textbf{Calls} & \textbf{Information supplied} \\
+\midrule
+C1 & \texttt{closed\_book} & 1 & The claim only. No evidence. \\
+C2 & \texttt{oracle\_single} & 1 & The claim plus its annotated Q\&A evidence with sources. \\
+C3 & \texttt{oracle\_debate} & 3 & Same evidence as C2; a Pro agent and a Con agent argue from it, a Judge sees both arguments and the evidence and decides. \\
+C4 & \texttt{noisy\_single} & 1 & The claim plus the annotated evidence of a \emph{different} claim from the same label class. \\
+C5 & \texttt{arabic\_oracle} & 3 & Claim and evidence translated to Modern Standard Arabic; verification prompt in Arabic. Two of the three calls are translation. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Prompt design}
+
+All prompts share a system preamble that forbids invented facts and instructs the model to say
+so when the evidence does not settle the question. The label definitions from
+Table~\ref{tab:labels} are reproduced in the prompt, and the model is asked for a single-key
+JSON object. Temperature is fixed at \meas{0} so that the only source of variance is the
+manipulation, and the model is given \meas{1{,}200} completion tokens, which is enough for a
+reasoning trace plus the answer.
+
+The debate condition required the most care. A naive implementation forces each advocate to
+argue its assigned side, which manufactures hallucinated support and gives the judge two
+equally confident and equally unsupported cases. The prompts therefore assign a \emph{position}
+but require the advocate to concede when the evidence does not support it, with an explicit
+phrasing the judge can recognise (``the evidence does not support this claim because \ldots'').
+The judge is instructed to weigh the evidence rather than count arguments, and is told that
+silence in the evidence means \textsc{Not Enough Evidence} and that genuine support together
+with genuine refutation means \textsc{Conflicting}.
+
+\subsection{Scale, model, and infrastructure}
+
+Table~\ref{tab:scale} records the size of each arm. Conditions C1, C2, and C4 run on all
+\meas{500} development claims. C3 and C5 run on fixed stratified subsets, because the accepted
+rate of the inference provider made a full three-call sweep over 500 claims impractical within
+the project window; the subsets preserve the label proportions of the development split under a
+fixed seed, and every comparison involving them is paired on the identical claim identifiers so
+that no claim is compared across different subsets.
+
+\begin{table}[t]
+\centering
+\small
+\caption{Scale of each arm, and the resulting number of model calls.}
+\label{tab:scale}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+\textbf{Condition} & \textbf{Claims} & \textbf{Calls/claim} & \textbf{Model calls} \\
+\midrule
+C1 closed-book & \meas{500} & 1 & \meas{500} \\
+C2 oracle, single agent & \meas{500} & 1 & \meas{500} \\
+C4 noisy evidence & \meas{500} & 1 & \meas{500} \\
+C3 oracle, Pro/Con/Judge & \meas{200} & 3 & \meas{600} \\
+C5 Arabic probe & \meas{120} & 3 & \meas{360} \\
+\midrule
+\textbf{Total} & & & \meas{2{,}460} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The model is \texttt{openai/gpt-oss-20b} served through OpenRouter. It was selected on three
+measured criteria rather than reputation: it returns parseable JSON reliably, it completes in
+approximately \meas{2.6}\,s per call, and its cost per call is small enough that a
+\meas{2{,}460}-call sweep is affordable. A reasoning-capable model was required because the
+\textsc{Conflicting} label demands weighing two opposing pieces of evidence against each other.
+
+Three engineering properties make the sweep reproducible. Every completion is written to an
+append-only cache keyed on a hash of the model, prompt, and token budget, so a re-run after a
+crash never re-spends on work already done; the cache stores a completion only if it produced
+content, because a reasoning model that exhausts its token budget returns an empty string and
+caching that would make the failure permanent; and every call is timed and costed into a
+ledger, which is the source of the cost and latency figures reported below.
+
+\subsection{Metrics and statistical treatment}
+\label{sec:metrics}
+
+Four measures are reported for every condition.
+
+\begin{itemize}
+\item \textbf{Accuracy} --- the headline, but misleading alone because of the
+      \meas{61.0\%} majority class.
+\item \textbf{Macro-F1} --- unweighted mean of the per-class F1, which exposes a model that
+      ignores the rare classes.
+\item \textbf{Per-class F1 and the confusion matrix} --- to show \emph{which} classes are
+      confused, not merely that errors occur.
+\item \textbf{Abstention rate} --- the share of predictions labelled
+      \textsc{Not Enough Evidence}. This is the diagnostic that makes the noisy condition
+      interpretable, as Section~\ref{sec:results} shows.
+\end{itemize}
+
+Confidence intervals are percentile bootstrap intervals over claims with \meas{2{,}000}
+resamples; the claim, not the token, is the unit of analysis. Paired comparisons use an exact
+two-sided McNemar test on the claims common to both conditions, which is the correct test when
+two systems are applied to the same items and the outcome is binary correctness. No result in
+this report is reported without an interval, and no difference is described as real unless the
+paired test supports it.
+
+\subsection{What this experiment deliberately does not claim}
+
+Because the corpus is text and the front end is absent, this report makes no claim about
+speech-to-verdict latency, transcription error, speaker attribution, or streaming behaviour.
+The \meas{2.6}\,s per-call figure is an API round-trip, not a system latency, and it is never
+added arithmetically to a chunk interval to produce an end-to-end number. That distinction is
+the one most easily lost when an implementation report is read quickly, so it is stated here
+and repeated in Section~\ref{sec:limitations}.
+
+
+
+\section{Results}
+\label{sec:results}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[x=0.062\textwidth,y=1cm,font=\small]
+  % axes
+  \draw[->] (0,0) -- (10.6,0) node[right,font=\scriptsize] {accuracy};
+  \foreach \x in {0,0.2,0.4,0.6,0.8,1.0}
+     \draw (\x*10,0.05) -- (\x*10,-0.05) node[below,font=\scriptsize] {\x};
+  \draw[dashed,gray] (0.610*10,0) -- (0.610*10,4.6)
+     node[above,font=\scriptsize,gray,align=center] {majority\\class};
+  % bars: (label, point, lo, hi)
+  \foreach \y/\lab/\pt/\lo/\hi in {
+      0.5/C1 closed-book/0.496/0.452/0.540,
+      1.4/C2 oracle single/0.706/0.664/0.746,
+      2.3/C3 oracle debate/0.730/0.665/0.790,
+      3.2/C4 noisy evidence/0.082/0.060/0.106,
+      4.1/C5 Arabic probe/0.613/0.516/0.710}{
+    \fill[blue!45] (0,\y-0.22) rectangle (\pt*10,\y+0.22);
+    \draw[blue!60!black,thick] (\lo*10,\y-0.13) -- (\hi*10,\y-0.13);
+    \draw[blue!60!black,thick] (\lo*10,\y-0.20) -- (\lo*10,\y-0.06);
+    \draw[blue!60!black,thick] (\hi*10,\y-0.20) -- (\hi*10,\y-0.06);
+    \node[left,font=\scriptsize,align=right] at (-0.15,\y) {\lab};
+    \node[right,font=\scriptsize] at (\hi*10+0.08,\y) {\pt};
+  }
+  \node[font=\scriptsize,gray,align=left] at (8.6,3.4)
+     {whiskers: 95\%\\bootstrap CI};
+\end{tikzpicture}
+\caption{Accuracy by condition with 95\% percentile bootstrap intervals over 2{,}000 resamples.
+The dashed line is the accuracy a trivial always-\textsc{Refuted} classifier would obtain, which
+is the threshold the oracle conditions must clear to be useful. C3 and C5 are measured on
+subsets (Table~\ref{tab:restricted}); the single-agent comparison on those same claims is
+0.725 and 0.731 respectively.}
+\label{fig:acc}
+\end{figure}
+
+
+\subsection{Main comparison}
+
+Table~\ref{tab:main} reports every condition and Figure~\ref{fig:acc} shows the accuracy estimates with their intervals. The pattern is unambiguous: evidence quality
+determines outcome, and the number of agents does not.
+
+\begin{table}[t]
+\centering
+\small
+\caption{Main results on the AVeriTeC development claims. Accuracy and macro-F1 are point
+estimates with 95\% percentile bootstrap intervals over \meas{2{,}000} resamples. Mean latency
+is the per-claim model round-trip and is \emph{not} an end-to-end system latency.}
+\label{tab:main}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+\textbf{Condition} & \textbf{N} & \textbf{Accuracy [95\% CI]} & \textbf{Macro-F1 [95\% CI]} & \textbf{Calls} & \textbf{Lat. (s)} \\
+\midrule
+C1 closed-book & \meas{496} & \meas{0.496} [0.452, 0.540] & \meas{0.324} [0.286, 0.364] & 1 & \meas{3.26} \\
+C2 oracle, single & \meas{500} & \meas{0.706} [0.664, 0.746] & \meas{0.547} [0.495, 0.599] & 1 & \meas{2.53} \\
+C3 oracle, debate & \meas{200} & \meas{0.730} [0.665, 0.790] & \meas{0.541} [0.454, 0.626] & 3 & \meas{8.01} \\
+C4 noisy evidence & \meas{500} & \meas{0.082} [0.060, 0.106] & \meas{0.047} [0.033, 0.063] & 1 & \meas{1.58} \\
+C5 Arabic probe & \meas{93} & \meas{0.613} [0.516, 0.710] & \meas{0.459} [0.359, 0.562] & 3 & \meas{14.80} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Two comparisons in Table~\ref{tab:main} are not like-for-like, because C3 and C5 were run on
+subsets. Table~\ref{tab:restricted} removes that confound by re-scoring the single-agent
+condition on exactly the claims those subsets contain. The conclusion does not change, and in
+one respect it sharpens: on the debate subset, the single agent's macro-F1 is
+\emph{higher} than the debate's.
+
+\begin{table}[t]
+\centering
+\small
+\caption{Like-for-like comparison: the single-agent condition re-scored on exactly the claims
+used by each subset condition.}
+\label{tab:restricted}
+\begin{tabular}{@{}llrr@{}}
+\toprule
+\textbf{Subset} & \textbf{System} & \textbf{Accuracy} & \textbf{Macro-F1} \\
+\midrule
+\multirow{2}{*}{200 claims (C3)} & C2 single agent, same claims & \meas{0.725} & \meas{0.577} \\
+                                  & C3 Pro/Con/Judge            & \meas{0.730} & \meas{0.541} \\
+\midrule
+\multirow{2}{*}{93 claims (C5)}  & C2 single agent, same claims & \meas{0.731} & \meas{0.569} \\
+                                  & C5 Arabic                   & \meas{0.613} & \meas{0.459} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{H1: evidence dominates --- confirmed}
+
+Supplying the annotated evidence raises accuracy from \meas{0.496} to \meas{0.706}, a gain of
+\meas{21.0} percentage points, and macro-F1 from \meas{0.324} to \meas{0.547}. The paired test is
+decisive: the single agent is correct on \meas{152} claims where closed-book reasoning fails,
+and closed-book is correct on \meas{45} where the agent fails, for an exact McNemar
+$p = \meas{9.0 \times 10^{-15}}$. The direction is unsurprising; the magnitude is the point.
+Nearly half of all claims cannot be resolved from parametric knowledge alone, which confirms
+that a live fact-checker without retrieval would be worthless at this task regardless of how
+good its reasoning is.
+
+\subsection{H2: retrieval failure is catastrophic, but safe --- confirmed with a qualification}
+
+Replacing a claim's evidence with the annotated evidence of a different claim from the same
+label class collapses accuracy to \meas{0.082} (macro-F1 \meas{0.047}), and the paired test
+against the single agent gives $p = \meas{1.1 \times 10^{-82}}$. This is a larger effect than
+having \emph{no} evidence at all (\meas{0.082} against \meas{0.496}), which is the central
+finding of the report: wrong evidence is worse than no evidence.
+
+How it fails matters more than that it fails. The confusion matrix (Table~\ref{tab:conf-noisy})
+shows that in \meas{488} of \meas{500} cases the model emits \textsc{Not Enough Evidence} --- an
+abstention rate of \meas{97.6\%}. It does not fabricate a verdict to match irrelevant evidence;
+it correctly detects that the evidence does not address the claim.
+
+\begin{table}[t]
+\centering
+\small
+\caption{Confusion matrix for the noisy-evidence condition. Rows are the gold label, columns the
+prediction. The column for \textsc{Not Enough Evidence} holds almost the entire mass.}
+\label{tab:conf-noisy}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+gold \textbackslash{} pred & SUP & REF & NEE & CON \\
+\midrule
+SUP & 1 & 2 & 119 & 0 \\
+REF & 0 & 7 & 298 & 0 \\
+NEE & 0 & 2 & 33 & 0 \\
+CON & 0 & 0 & 38 & 0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+This is a genuinely good property, and it is the difference between a system that can be put on
+a screen in a room and one that cannot. A retrieval failure in production would produce
+``unverifiable'' on the Facts display rather than a confident false accusation against a named
+speaker. The cost is recall: the system reports almost nothing when retrieval is broken, so
+retrieval quality must be monitored, and a sudden rise in \textsc{Unverifiable} verdicts is the
+operational signal that the retriever has degraded.
+
+\subsection{H3: multi-agent debate does not help --- falsified}
+
+On identical evidence, three agents do not beat one. Accuracy moves from \meas{0.725} to
+\meas{0.730} on the same \meas{200} claims, a difference of \meas{0.5} points that the paired
+test cannot distinguish from zero (19 discordant in one direction, 18 in the other, exact
+McNemar $p = \meas{1.00}$). Macro-F1, the measure that weights the rare classes, moves
+\emph{downward} from \meas{0.577} to \meas{0.541}. The condition costs three model calls per
+claim instead of one and \meas{8.01}\,s instead of \meas{2.53}\,s.
+
+The hypothesis from the literature is therefore rejected under this manipulation. This is the
+opposite of what the multi-agent literature reports, and reconciling the two is the substance
+of Section~\ref{sec:discussion}.
+
+\subsection{H4: Arabic degrades performance --- confirmed}
+
+On the \meas{93} claims where translation succeeded, Arabic verification reaches
+\meas{0.613} accuracy against \meas{0.731} for the same claims in English: a drop of
+\meas{11.8} points, with exact McNemar $p = \meas{0.013}$ (14 claims correct in English only,
+3 in Arabic only). Macro-F1 falls from \meas{0.569} to \meas{0.459}. The confidence intervals
+overlap, but the paired test does not, and the paired test is the appropriate one here because
+both systems see the same claims.
+
+\subsection{The rare classes are the real frontier}
+
+Table~\ref{tab:perclass} is the most useful table in the report. Under oracle evidence the model
+handles the two common labels acceptably --- F1 \meas{0.763} for \textsc{Supported} and
+\meas{0.832} for \textsc{Refuted} --- and collapses on the two rare ones:
+\meas{0.338} for \textsc{Not Enough Evidence} and \meas{0.255} for \textsc{Conflicting}.
+
+\begin{table}[t]
+\centering
+\small
+\caption{Per-class F1. The gap between the common and rare labels is the dominant source of the
+distance between accuracy and macro-F1 in Table~\ref{tab:main}.}
+\label{tab:perclass}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+\textbf{Condition} & \textbf{SUP} & \textbf{REF} & \textbf{NEE} & \textbf{CON} \\
+\midrule
+C1 closed-book & \meas{0.433} & \meas{0.663} & \meas{0.149} & \meas{0.050} \\
+C2 oracle single & \meas{0.763} & \meas{0.832} & \meas{0.338} & \meas{0.255} \\
+C3 oracle debate & \meas{0.727} & \meas{0.857} & \meas{0.357} & \meas{0.222} \\
+C4 noisy & \meas{0.016} & \meas{0.044} & \meas{0.126} & \meas{0.000} \\
+C5 Arabic & \meas{0.651} & \meas{0.784} & \meas{0.235} & \meas{0.167} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The recall on \textsc{Conflicting} under oracle evidence is \meas{0.184}: of \meas{38} claims
+whose evidence genuinely cuts both ways, the system identifies \meas{7}. This is the class that
+a debate audience most needs flagged, because cherry-picking is the characteristic move in a
+live argument, and it is the class the system is worst at. The error is asymmetric in a
+predictable direction: \meas{15} of the \meas{38} are labelled \textsc{Refuted}, so the system
+treats a half-true claim as simply false. For a public display that names a speaker, that
+direction of error is the one to be most careful about.
+
+\subsection{Cost and call economics}
+
+The entire sweep cost \meas{\$0.118} across \meas{2{,}487} completions, consuming
+\meas{1{,}008{,}767} prompt and \meas{643{,}307} completion tokens. Cost is not the binding
+constraint at this scale, which is worth stating because it removes a common objection to
+multi-agent designs: the reason to reject the debate condition here is that it does not improve
+accuracy, not that it is unaffordable. Latency is a different matter --- the debate condition
+triples the round-trips, and in a live system three sequential calls at \meas{2.5}\,s each is a
+meaningful fraction of the Phase~1 latency budget.
+
+\section{Validation}
+\label{sec:validation}
+
+\subsection{Data integrity}
+
+Preparation ends with four assertions that abort the build rather than warn: every record has a
+non-empty claim, every label is one of the four canonical values, no assembled evidence block
+exceeds the \meas{1{,}800}-character budget, and no claim's oracle and noisy evidence are
+identical unless both are empty. All \meas{500} development and \meas{3{,}067} training records
+pass. An earlier version of the preparation code allowed a single block to exceed the budget
+because it checked the budget before appending rather than after assembly; that bug was found by
+re-measuring the corpus against the claims made in prose, and the report's numbers above reflect
+the corrected code.
+
+\subsection{Harness correctness}
+
+Three properties of the evaluation harness were checked rather than assumed.
+
+\begin{itemize}
+\item \textbf{Parser coverage.} Every condition reports the number of replies that could not be
+      parsed. Four of \meas{496} closed-book replies and none of the others failed; unparsed
+      replies are excluded from scoring and counted in the table, not silently dropped.
+\item \textbf{Cache integrity.} The completion cache is keyed on a hash of model, prompt, and
+      token budget. Empty completions were initially cached, which made a reasoning-model
+      failure permanent; the cache now stores a completion only when it produced content, and
+      the affected records were purged and re-run.
+\item \textbf{Paired-subset fairness.} Because two conditions run on subsets, the single-agent
+      baseline is re-scored on the identical claim identifiers
+      (Table~\ref{tab:restricted}). Without this step the debate condition would have appeared
+      to gain 2.4 points rather than 0.5, purely from subset composition.
+\end{itemize}
+
+\subsection{Statistical treatment}
+
+Every interval is a percentile bootstrap over claims, and every system comparison is an exact
+McNemar test on the claims common to both conditions. The choice matters: an unpaired test
+between C3 (\meas{200} claims) and C2 (\meas{500} claims) would have had a different standard
+error than the paired test on the \meas{200} shared claims, and would have made the debate gain
+look more favourable than it is.
+
+\subsection{Internal replication}
+
+The three single-call conditions were executed twice, the second time after the cache fix. The
+second run reproduced the first on every claim whose completion had been cached, and completed
+the claims that had previously failed, moving closed-book from \meas{493} to \meas{496} scored
+claims and oracle-single to all \meas{500}. No accuracy figure moved by more than
+\meas{0.009} between runs, which bounds run-to-run variance at temperature \meas{0} away from
+being an explanation for any reported difference.
+
+\subsection{What was not validated}
+
+No human evaluation of verdict correctness was performed: the gold labels are the dataset's, not
+this team's. No adversarial or out-of-distribution test was run. The transcript-to-claim path was
+not exercised at all, because no audio was used. These are limitations of the evidence, not
+oversights, and they are restated in Section~\ref{sec:limitations}.
+
+\section{Discussion}
+\label{sec:discussion}
+
+\subsection{Retrieval is the binding constraint, and the design should follow}
+
+The three conditions that vary evidence produce a range of \meas{62.4} accuracy points
+(\meas{0.082} to \meas{0.706}) on the same claims, the same model, and the same prompt. The one
+condition that varies \emph{agents} moves accuracy by \meas{0.5} points, which is
+indistinguishable from zero. For a project whose Phase~1 plan allocated three milestones to
+agent orchestration and none to retrieval quality, this is a direct challenge to the plan.
+
+The recommendation that follows is concrete: spend the engineering budget on the retriever and
+on detecting retrieval failure, not on adding agents. Specifically, (i) instrument the
+\textsc{Unverifiable} rate as a first-class operational metric, because it is the system's own
+signal that evidence is not matching; (ii) invest in query construction from speech-shaped
+claims, which is where the live setting will hurt most; and (iii) keep the aggregator simple
+until retrieval is strong enough that verification reasoning becomes the bottleneck.
+
+\subsection{Why debate did not help, and why the literature disagrees}
+
+The negative result is not a contradiction of the multi-agent literature; it is a boundary
+condition on it. In the published systems, agents gain their advantage partly by \emph{retrieving
+differently} --- generating different queries, searching different sources, surfacing evidence a
+single pass would miss \citep{trinh-etal-2025-towards,gawas-2026-insightswarm}. This experiment
+holds retrieval fixed at the annotated evidence and varies only the argumentation. Under that
+manipulation the gain disappears, which locates the benefit of multi-agent design in retrieval
+diversity rather than in debate itself.
+
+Two further factors plausibly contribute, and both are testable rather than asserted. First, the
+single-agent baseline here is unusually strong because its evidence is oracle-annotated, so the
+headroom that argumentation could recover is small. Published gains are often measured against a
+system that had to retrieve, giving more room. Second, the judge sees the same evidence as the
+advocates, so no new information enters the decision; the debate can only reframe, and reframing
+is worth little once the evidence is already.
+
+This yields a falsifiable prediction for Phase~3: if agents are given \emph{independent retrieval
+channels} rather than a shared evidence block, the multi-agent condition should separate from the
+single agent where it did not here. If it does not, the multi-agent framing should be dropped
+from the design.
+
+\subsection{The abstention behaviour is a product asset}
+
+The noisy condition was intended as a damage measurement and turned out to be a safety
+measurement. A system that answers \textsc{Not Enough Evidence} when handed irrelevant evidence
+will, on the Facts display, show ``unverifiable'' rather than accusing a named speaker on the
+basis of a mismatched source. For a display that attributes falsehood to people in a room, this
+is the property that makes the product defensible. It also means the system's failure mode is
+\emph{low recall}, not \emph{false accusation}, and low recall is a far easier problem to
+communicate and to fix.
+
+\subsection{The Conflicting class is where the product will fail}
+
+The system detects \meas{18.4\%} of cherry-picked claims under ideal evidence, and its errors go
+toward \textsc{Refuted}. In a live debate, cherry-picking is the most common manipulative move:
+a true statistic used to imply a false conclusion. A fact-checker that calls such a claim simply
+``false'' will be judged wrong by an audience that knows the statistic is real. Improving this
+class is not a refinement; it is the difference between a tool that survives scrutiny in the room
+and one that does not. The concrete next step is to add an explicit ``both true and misleading''
+path to the prompt and to score it separately, rather than asking a four-way classifier to learn
+a distinction the prompt does not name.
+
+\subsection{Arabic needs its own evaluation, not a translated one}
+
+The \meas{11.8}-point drop is measured on machine-translated claims, so it conflates three
+causes: translation loss, degraded Arabic reasoning, and prompt misfit. It is therefore a
+lower bound on the difficulty and not a clean estimate of the Arabic gap. What it does establish
+is that the drop is real enough to be measured and large enough to plan for. The Phase~1 plan
+called for a native labelled Arabic set; these results make that set a prerequisite for any
+Arabic claim in the final report rather than a stretch goal.
+
+\subsection{Implications for the Phase~1 latency budget}
+
+The Phase~1 budget allocated \meas{1.8}\,s to verification. Measured round-trips here are
+\meas{2.53}\,s for one call, so a single-agent verifier already exceeds its line item before any
+retrieval time is added. Two consequences follow. Either the budget must be revised upward, or
+the verification stage must be parallelised with retrieval rather than sequenced after it. The
+debate condition, at \meas{8.01}\,s, is not viable inside any plausible version of that budget,
+which independently reinforces the decision to drop it.
+
+\section{Limitations and Threats to Validity}
+\label{sec:limitations}
+
+\paragraph{No audio, therefore no system claim.} The corpus is text. Nothing in this report
+measures transcription error, chunk latency, speaker attribution, or end-to-end speech-to-verdict
+time. The per-call latencies are API round-trips.
+
+\paragraph{Gold evidence is annotated, not retrieved.} The oracle condition measures the verifier
+under ideal evidence. The noisy condition bounds the damage of a total retrieval failure. Neither
+measures a real retriever, so the true system accuracy will lie somewhere between \meas{0.082}
+and \meas{0.706}, at a point this experiment cannot locate. That gap is the single largest
+unknown in the project.
+
+\paragraph{Subset conditions.} C3 and C5 run on \meas{200} and \meas{93} claims. The paired
+analyses are valid, but the intervals are wide, and a small true effect would not be detectable
+at this size. The negative debate result should be read as ``no effect large enough to justify
+three times the cost was detected'', not as proof of equivalence.
+
+\paragraph{One model.} Every result comes from \texttt{openai/gpt-oss-20b}. Whether the debate
+condition would help a weaker or a stronger model is untested; the boundary condition argument in
+Section~\ref{sec:discussion} predicts that a weaker model would benefit more, and that is
+falsifiable.
+
+\paragraph{English corpus, translated Arabic.} AVeriTeC has no Arabic claims. The Arabic
+condition is a translation probe and its numbers describe translated claims, not native Arabic
+debate speech.
+
+\paragraph{Labels are a standard, not an oracle.} Professional fact-checkers disagree with one
+another, and the gold labels carry that disagreement. Agreement with the standard is reported;
+verdict accuracy against truth is not claimed.
+
+\paragraph{Prompt sensitivity.} Results are from one prompt per condition, chosen before the
+sweep and not tuned on the evaluation set. A different prompt could move absolute numbers; the
+paired comparisons would be affected only if the change interacted with the condition.
+
+\section{Conclusion}
+
+This report implemented the verification stage of the Phase~1 design and evaluated it on
+\meas{500} real-world claims from AVeriTeC. Three findings stand out and one plan is revised.
+
+Evidence dominates. Moving from no evidence to annotated evidence gains \meas{21.0} accuracy
+points ($p \approx 10^{-15}$); moving from annotated evidence to evidence belonging to a
+different claim loses \meas{62.4} points ($p \approx 10^{-82}$). Wrong evidence is worse than no
+evidence. The failure is nevertheless safe: the model abstains in \meas{97.6\%} of mismatched
+cases rather than fabricating a verdict, which matters for a display that names speakers.
+
+Multi-agent debate does not help here. On identical evidence, three agents and one agent are
+statistically indistinguishable (\meas{0.730} against \meas{0.725}, $p = 1.00$), while the debate
+costs three times as much and its macro-F1 is lower. The most plausible reconciliation with the
+literature is that published multi-agent gains come from retrieval diversity rather than
+argumentation, since this experiment held retrieval fixed.
+
+The rare classes are the frontier. Under ideal evidence the system detects only \meas{18.4\%} of
+cherry-picked claims, and errs toward calling them false --- the most consequential error
+direction for a public display.
+
+The design is revised accordingly: retrieval quality and retrieval-failure detection become the
+priority, the debate condition is dropped from the critical path, and the native Arabic claim set
+becomes a prerequisite rather than a stretch goal. The next experiment is specified and
+falsifiable: give agents independent retrieval channels and test whether the multi-agent
+condition then separates from the single agent.
+
+
+\appendix
+
+\section{Prompts}
+\label{app:prompts}
+
+The prompts below are reproduced verbatim from \texttt{src/conditions.py}. They were fixed before
+the evaluation sweep and were not tuned against the development split.
+
+\subsection{Shared system preamble and label definitions}
+
+\begin{quote}\small
+You are a careful fact-checker. You decide whether a claim is supported, refuted, unsupported, or
+based on cherry-picked evidence. You never invent facts: you reason only from the evidence you are
+given, and if the evidence does not settle the question you say so.
+
+SUPPORTED --- the evidence supports the claim.\\
+REFUTED --- the evidence refutes the claim.\\
+NOT\_ENOUGH\_EVIDENCE --- the evidence is insufficient to decide either way.\\
+CONFLICTING --- the evidence both supports and refutes, or the claim cherry-picks.
+\end{quote}
+
+\subsection{Single-agent template (C1, C2, C4)}
+
+\begin{quote}\small
+\{system preamble\}
+
+Claim: ``\{claim\}''
+
+Evidence:\\
+\{evidence\}
+
+Label definitions:\\
+\{label definitions\}
+
+Decide the label. Answer in English.\\
+Reply with JSON only, exactly one key:\\
+\{\{"verdict": "one of SUPPORTED, REFUTED, NOT\_ENOUGH\_EVIDENCE, CONFLICTING"\}\}
+\end{quote}
+
+For C1 the evidence block is replaced by the sentence \emph{``No evidence is provided. Use only
+what you already know.''} For C4 the block holds the donor claim's evidence and is otherwise
+identical, so the manipulation is confined to one field.
+
+\subsection{Debate templates (C3)}
+
+The Pro and Con advocates receive the same preamble, the same claim, and the same evidence, and
+differ only in the assigned position:
+
+\begin{quote}\small
+You are the PRO advocate in a verification debate. Your assigned position is that the claim should
+be SUPPORTED. Argue the strongest case the evidence actually allows. \ldots\ Rules: cite only what
+the evidence states. If the evidence does not support the claim, say so explicitly (``the evidence
+does not support this claim because \ldots'') rather than manufacturing support. Maximum 120 words.
+\end{quote}
+
+The Con advocate is the mirror image. The Judge receives the claim, the evidence, and both
+arguments, and is instructed:
+
+\begin{quote}\small
+Two advocates have argued over a claim. Decide the label yourself, weighing the evidence rather
+than counting arguments. \ldots\ Notes: ``the evidence is silent'' means NOT\_ENOUGH\_EVIDENCE.
+If the two sides point at genuine support and genuine refutation in the same evidence, prefer
+CONFLICTING.
+\end{quote}
+
+The concession clause in the advocate prompts is deliberate. Without it, each advocate fabricates
+support for its assigned side and the Judge receives two equally confident, equally unsupported
+cases --- a failure mode that this design was built to avoid.
+
+\subsection{Arabic template (C5)}
+
+The Arabic prompt is a native Arabic rendering of the single-agent template, not a translation of
+the English prompt at inference time, with the Arabic label definitions supplied in Arabic and the
+same single-key JSON output requirement.
+
+\section{Reproducibility}
+\label{app:repro}
+
+\begin{table}[h]
+\centering
+\small
+\caption{Repository layout and the command that reproduces each artefact.}
+\label{tab:files}
+\begin{tabularx}{\textwidth}{@{}p{0.30\textwidth}X@{}}
+\toprule
+\textbf{Path} & \textbf{Purpose} \\
+\midrule
+\texttt{src/prepare\_data.py} & Builds \texttt{prepared\_*.jsonl} and runs the integrity assertions. \texttt{python src/prepare\_data.py} \\
+\texttt{src/llm.py} & Inference client: concurrency, retry, cache, cost ledger. \\
+\texttt{src/conditions.py} & Prompts and the tolerant verdict parser. \\
+\texttt{src/run.py} & Runs the conditions. \texttt{run.py single}, \texttt{run.py debate 200}, \texttt{run.py arabic 120} \\
+\texttt{src/evaluate.py} & Metrics, bootstrap, McNemar, LaTeX tables. \texttt{python src/evaluate.py} \\
+\texttt{src/dataset\_stats.py} & Corpus statistics used in Section~\ref{sec:dataset}. \\
+\texttt{out/*.jsonl} & One prediction file per condition, with gold, prediction, raw reply, latency, cost. \\
+\texttt{out/metrics.json} & Every reported statistic, machine-readable. \\
+\texttt{out/cache.jsonl} & Completion cache keyed on a prompt hash; enables a re-run without re-spending. \\
+\texttt{out/dataset\_stats.json} & Measured corpus statistics. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Environment.} Python \meas{3.12} in a virtual environment; \texttt{numpy},
+\texttt{pandas}, and \texttt{scikit-learn} only. No deep-learning framework is required, because all
+inference is remote. Model: \texttt{openai/gpt-oss-20b} via the OpenRouter chat-completions API,
+temperature \meas{0}, \meas{1{,}200} completion tokens, \meas{14} concurrent workers.
+
+\paragraph{Determinism.} Temperature is \meas{0}, but the provider does not guarantee bit-identical
+completions, so absolute numbers may shift slightly on a fresh sweep; the paired comparisons are
+robust to that because both conditions draw on the same run. Seeds are fixed for the noisy-donor
+assignment (\meas{20261020}), the stratified subsets (\meas{20261020}), and the bootstrap
+(\meas{13}).
+
+\paragraph{Cost and runtime.} \meas{2{,}487} completions, \meas{1{,}008{,}767} prompt and
+\meas{643{,}307} completion tokens, \meas{\$0.118} total. Runtime is dominated by provider
+throughput rather than local compute: the three single-call conditions
+(\meas{1{,}500} completions) completed in approximately \meas{10} minutes at
+\meas{14} concurrent workers, and the subset arms took longer because each claim requires three
+sequential calls.
+
+\begin{thebibliography}{99}
+
+\bibitem[Akhtar et al.(2024)]{akhtar-etal-2024-ev2r}
+Akhtar, M., Schlichtkrull, M., and Vlachos, A. (2024).
+\newblock Ev2R: Evaluating evidence retrieval in automated fact-checking.
+\newblock \emph{arXiv preprint arXiv:2411.05375}.
+
+\bibitem[Elsetohy et al.(2025)]{elsetohy-etal-2025-arfake}
+Elsetohy, M., Ehab, A., Mekky, A., Hassan, B., and Shehata, S. (2025).
+\newblock ArFake: A multi-dialect benchmark and baselines for Arabic speech.
+\newblock \emph{arXiv preprint arXiv:2509.22808}.
+
+\bibitem[Gawas(2026)]{gawas-2026-insightswarm}
+Gawas, S. (2026).
+\newblock InsightSwarm: A multi-agent adversarial framework for automated fact-checking with
+real-time source verification, human-in-the-loop oversight, and adaptive confidence calibration.
+\newblock \emph{International Journal for Research in Applied Science and Engineering Technology}.
+
+\bibitem[Guo et al.(2022)]{guo-etal-2022-survey}
+Guo, Z., Schlichtkrull, M., and Vlachos, A. (2022).
+\newblock A survey on automated fact-checking.
+\newblock \emph{Transactions of the Association for Computational Linguistics}, 10:178--206.
+
+\bibitem[He et al.(2026)]{he-etal-2026-debating}
+He, H., Li, Y., Wen, D., Chen, Y., Cheng, R., Chen, D., and Lau, F. C. M. (2026).
+\newblock Debating truth: Debate-driven claim verification with multiple large language model
+agents.
+\newblock In \emph{Proceedings of the ACM Web Conference 2026}.
+
+\bibitem[Nguyen et al.(2026)]{nguyen-etal-2026-debating}
+Nguyen, T.-A., Vo, B., and Tran, T. K. (2026).
+\newblock Debating to verify: A robust and explainable multi-agent LLM system for fact-checking.
+\newblock \emph{ICT Express}.
+
+\bibitem[Saad et al.(2026)]{saad-etal-2026-algorithmic}
+Saad, M., Abdelrazek, S., and Abdelmaksoud, I. R. (2026).
+\newblock An algorithmic system for Arabic fake news detection using neural networks and
+transformer embeddings with class weighting.
+\newblock \emph{Scientific Reports}.
+
+\bibitem[Schlichtkrull et al.(2023)]{schlichtkrull-etal-2023-averitec}
+Schlichtkrull, M., Guo, Z., and Vlachos, A. (2023).
+\newblock AVeriTeC: A dataset for real-world claim verification with evidence from the web.
+\newblock In \emph{Advances in Neural Information Processing Systems}, volume 36.
+
+\bibitem[Schlichtkrull et al.(2024)]{schlichtkrull-etal-2024-automated}
+Schlichtkrull, M., Chen, Y., Whitehouse, C., Deng, Z., Akhtar, M., Aly, R., Guo, Z.,
+Christodoulopoulos, C., Cocarascu, O., Mittal, A., Thorne, J., and Vlachos, A. (2024).
+\newblock The automated verification of textual claims (AVeriTeC) shared task.
+\newblock In \emph{Proceedings of the Seventh Fact Extraction and VERification Workshop}, pages
+99--121.
+
+\bibitem[Thorne et al.(2018)]{thorne-etal-2018-fever}
+Thorne, J., Vlachos, A., Christodoulopoulos, C., and Mittal, A. (2018).
+\newblock FEVER: A large-scale dataset for fact extraction and verification.
+\newblock In \emph{Proceedings of NAACL-HLT 2018}, pages 809--819.
+
+\bibitem[Trinh et al.(2025)]{trinh-etal-2025-towards}
+Trinh, T., Nguyen, M., and Hy, T.-S. (2025).
+\newblock Towards robust fact-checking: A multi-agent system with specialized agents.
+\newblock \emph{arXiv preprint arXiv:2506.17878}.
+
+\end{thebibliography}
+
+\end{document}

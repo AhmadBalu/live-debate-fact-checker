@@ -1,0 +1,20 @@
+# LaTeX build artifacts
+*.aux
+*.log
+*.out
+*.toc
+*.bbl
+*.blg
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+*.synctex
+
+# pass logs written by the build loop
+p1.log
+p2.log
+p3.log
+bib.log
+
+# rendered page previews (regenerate with pdftoppm)
+preview/

@@ -1,0 +1,530 @@
+{
+  "summaries": [
+    {
+      "condition": "closed_book",
+      "n_predictions": 500,
+      "n_scored": 496,
+      "n_unparsed": 4,
+      "accuracy": 0.4959677419354839,
+      "accuracy_ci": [
+        0.45161290322580644,
+        0.5403225806451613
+      ],
+      "macro_f1": 0.32377093891781433,
+      "macro_f1_ci": [
+        0.2856325996690087,
+        0.3641648480067542
+      ],
+      "mean_latency_s": 3.261756048387097,
+      "median_latency_s": 2.5780000000000003,
+      "total_cost_usd": 0.026308,
+      "calls_per_claim": 1,
+      "per_class": {
+        "Supported": {
+          "support": 121,
+          "precision": 0.5753424657534246,
+          "recall": 0.34710743801652894,
+          "f1": 0.43298969072164945
+        },
+        "Refuted": {
+          "support": 302,
+          "precision": 0.7052238805970149,
+          "recall": 0.6258278145695364,
+          "f1": 0.663157894736842
+        },
+        "Not Enough Evidence": {
+          "support": 35,
+          "precision": 0.0915032679738562,
+          "recall": 0.4,
+          "f1": 0.14893617021276595
+        },
+        "Conflicting Evidence/Cherrypicking": {
+          "support": 38,
+          "precision": 0.5,
+          "recall": 0.02631578947368421,
+          "f1": 0.05
+        }
+      },
+      "confusion": [
+        [
+          42,
+          42,
+          37,
+          0
+        ],
+        [
+          24,
+          189,
+          88,
+          1
+        ],
+        [
+          4,
+          17,
+          14,
+          0
+        ],
+        [
+          3,
+          20,
+          14,
+          1
+        ]
+      ]
+    },
+    {
+      "condition": "oracle_single",
+      "n_predictions": 500,
+      "n_scored": 500,
+      "n_unparsed": 0,
+      "accuracy": 0.706,
+      "accuracy_ci": [
+        0.664,
+        0.746
+      ],
+      "macro_f1": 0.5466037748970735,
+      "macro_f1_ci": [
+        0.4951919404125286,
+        0.5994279409376483
+      ],
+      "mean_latency_s": 2.5324319999999996,
+      "median_latency_s": 2.153,
+      "total_cost_usd": 0.02191,
+      "calls_per_claim": 1,
+      "per_class": {
+        "Supported": {
+          "support": 122,
+          "precision": 0.8817204301075269,
+          "recall": 0.6721311475409836,
+          "f1": 0.7627906976744185
+        },
+        "Refuted": {
+          "support": 305,
+          "precision": 0.8943396226415095,
+          "recall": 0.7770491803278688,
+          "f1": 0.831578947368421
+        },
+        "Not Enough Evidence": {
+          "support": 35,
+          "precision": 0.216,
+          "recall": 0.7714285714285715,
+          "f1": 0.3375
+        },
+        "Conflicting Evidence/Cherrypicking": {
+          "support": 38,
+          "precision": 0.4117647058823529,
+          "recall": 0.18421052631578946,
+          "f1": 0.2545454545454545
+        }
+      },
+      "confusion": [
+        [
+          82,
+          5,
+          33,
+          2
+        ],
+        [
+          4,
+          237,
+          56,
+          8
+        ],
+        [
+          0,
+          8,
+          27,
+          0
+        ],
+        [
+          7,
+          15,
+          9,
+          7
+        ]
+      ]
+    },
+    {
+      "condition": "oracle_debate",
+      "n_predictions": 200,
+      "n_scored": 200,
+      "n_unparsed": 0,
+      "accuracy": 0.73,
+      "accuracy_ci": [
+        0.665,
+        0.79
+      ],
+      "macro_f1": 0.540945165945166,
+      "macro_f1_ci": [
+        0.4543503477706244,
+        0.6257049486461251
+      ],
+      "mean_latency_s": 8.01197,
+      "median_latency_s": 7.144500000000001,
+      "total_cost_usd": 0.030779,
+      "calls_per_claim": 3,
+      "per_class": {
+        "Supported": {
+          "support": 49,
+          "precision": 0.8205128205128205,
+          "recall": 0.6530612244897959,
+          "f1": 0.7272727272727272
+        },
+        "Refuted": {
+          "support": 122,
+          "precision": 0.8793103448275862,
+          "recall": 0.8360655737704918,
+          "f1": 0.8571428571428572
+        },
+        "Not Enough Evidence": {
+          "support": 14,
+          "precision": 0.23809523809523808,
+          "recall": 0.7142857142857143,
+          "f1": 0.35714285714285715
+        },
+        "Conflicting Evidence/Cherrypicking": {
+          "support": 15,
+          "precision": 0.6666666666666666,
+          "recall": 0.13333333333333333,
+          "f1": 0.2222222222222222
+        }
+      },
+      "confusion": [
+        [
+          32,
+          3,
+          14,
+          0
+        ],
+        [
+          4,
+          102,
+          15,
+          1
+        ],
+        [
+          1,
+          3,
+          10,
+          0
+        ],
+        [
+          2,
+          8,
+          3,
+          2
+        ]
+      ]
+    },
+    {
+      "condition": "noisy_single",
+      "n_predictions": 500,
+      "n_scored": 500,
+      "n_unparsed": 0,
+      "accuracy": 0.082,
+      "accuracy_ci": [
+        0.06,
+        0.106
+      ],
+      "macro_f1": 0.0466897471876672,
+      "macro_f1_ci": [
+        0.03264479398562096,
+        0.06263515982186059
+      ],
+      "mean_latency_s": 1.582402,
+      "median_latency_s": 1.4455,
+      "total_cost_usd": 0.013543,
+      "calls_per_claim": 1,
+      "per_class": {
+        "Supported": {
+          "support": 122,
+          "precision": 1.0,
+          "recall": 0.00819672131147541,
+          "f1": 0.016260162601626018
+        },
+        "Refuted": {
+          "support": 305,
+          "precision": 0.6363636363636364,
+          "recall": 0.022950819672131147,
+          "f1": 0.044303797468354424
+        },
+        "Not Enough Evidence": {
+          "support": 35,
+          "precision": 0.06762295081967214,
+          "recall": 0.9428571428571428,
+          "f1": 0.12619502868068835
+        },
+        "Conflicting Evidence/Cherrypicking": {
+          "support": 38,
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0
+        }
+      },
+      "confusion": [
+        [
+          1,
+          2,
+          119,
+          0
+        ],
+        [
+          0,
+          7,
+          298,
+          0
+        ],
+        [
+          0,
+          2,
+          33,
+          0
+        ],
+        [
+          0,
+          0,
+          38,
+          0
+        ]
+      ]
+    },
+    {
+      "condition": "arabic_oracle",
+      "n_predictions": 93,
+      "n_scored": 93,
+      "n_unparsed": 0,
+      "accuracy": 0.6129032258064516,
+      "accuracy_ci": [
+        0.5161290322580645,
+        0.7096774193548387
+      ],
+      "macro_f1": 0.45915718241264386,
+      "macro_f1_ci": [
+        0.3592677216029081,
+        0.5615293137095463
+      ],
+      "mean_latency_s": 14.80093548387097,
+      "median_latency_s": 13.969999999999999,
+      "total_cost_usd": 0.021665,
+      "calls_per_claim": 3,
+      "per_class": {
+        "Supported": {
+          "support": 26,
+          "precision": 0.8235294117647058,
+          "recall": 0.5384615384615384,
+          "f1": 0.6511627906976744
+        },
+        "Refuted": {
+          "support": 55,
+          "precision": 0.9047619047619048,
+          "recall": 0.6909090909090909,
+          "f1": 0.7835051546391754
+        },
+        "Not Enough Evidence": {
+          "support": 4,
+          "precision": 0.13333333333333333,
+          "recall": 1.0,
+          "f1": 0.23529411764705882
+        },
+        "Conflicting Evidence/Cherrypicking": {
+          "support": 8,
+          "precision": 0.25,
+          "recall": 0.125,
+          "f1": 0.16666666666666666
+        }
+      },
+      "confusion": [
+        [
+          14,
+          2,
+          9,
+          1
+        ],
+        [
+          2,
+          38,
+          13,
+          2
+        ],
+        [
+          0,
+          0,
+          4,
+          0
+        ],
+        [
+          1,
+          2,
+          4,
+          1
+        ]
+      ]
+    }
+  ],
+  "restricted": {
+    "oracle_single_restricted_to_oracle_debate": {
+      "condition": "oracle_single (same 200 claims)",
+      "n_scored": 200,
+      "accuracy": 0.725,
+      "accuracy_ci": [
+        0.66,
+        0.79
+      ],
+      "macro_f1": 0.576673044684913,
+      "macro_f1_ci": [
+        0.4813333590316861,
+        0.6592575187969925
+      ],
+      "calls_per_claim": 1,
+      "mean_latency_s": 2.667645,
+      "total_cost_usd": 0.008629,
+      "per_class": {
+        "Supported": {
+          "support": 49,
+          "precision": 0.8536585365853658,
+          "recall": 0.7142857142857143,
+          "f1": 0.7777777777777778
+        },
+        "Refuted": {
+          "support": 122,
+          "precision": 0.9056603773584906,
+          "recall": 0.7868852459016393,
+          "f1": 0.8421052631578947
+        },
+        "Not Enough Evidence": {
+          "support": 14,
+          "precision": 0.2222222222222222,
+          "recall": 0.7142857142857143,
+          "f1": 0.3389830508474576
+        },
+        "Conflicting Evidence/Cherrypicking": {
+          "support": 15,
+          "precision": 0.5,
+          "recall": 0.26666666666666666,
+          "f1": 0.3478260869565218
+        }
+      },
+      "confusion": [
+        [
+          35,
+          2,
+          11,
+          1
+        ],
+        [
+          3,
+          96,
+          20,
+          3
+        ],
+        [
+          0,
+          4,
+          10,
+          0
+        ],
+        [
+          3,
+          4,
+          4,
+          4
+        ]
+      ]
+    },
+    "oracle_single_restricted_to_arabic_oracle": {
+      "condition": "oracle_single (same 93 claims)",
+      "n_scored": 93,
+      "accuracy": 0.7311827956989247,
+      "accuracy_ci": [
+        0.6344086021505376,
+        0.8172043010752689
+      ],
+      "macro_f1": 0.5689345376845376,
+      "macro_f1_ci": [
+        0.450042735042735,
+        0.684295967190704
+      ],
+      "calls_per_claim": 1,
+      "mean_latency_s": 2.619817204301075,
+      "total_cost_usd": 0.003817,
+      "per_class": {
+        "Supported": {
+          "support": 26,
+          "precision": 0.8636363636363636,
+          "recall": 0.7307692307692307,
+          "f1": 0.7916666666666666
+        },
+        "Refuted": {
+          "support": 55,
+          "precision": 0.9772727272727273,
+          "recall": 0.7818181818181819,
+          "f1": 0.8686868686868686
+        },
+        "Not Enough Evidence": {
+          "support": 4,
+          "precision": 0.18181818181818182,
+          "recall": 1.0,
+          "f1": 0.3076923076923077
+        },
+        "Conflicting Evidence/Cherrypicking": {
+          "support": 8,
+          "precision": 0.4,
+          "recall": 0.25,
+          "f1": 0.3076923076923077
+        }
+      },
+      "confusion": [
+        [
+          19,
+          0,
+          7,
+          0
+        ],
+        [
+          1,
+          43,
+          8,
+          3
+        ],
+        [
+          0,
+          0,
+          4,
+          0
+        ],
+        [
+          2,
+          1,
+          3,
+          2
+        ]
+      ]
+    }
+  },
+  "paired_tests": {
+    "oracle_single_vs_closed_book": {
+      "n": 500,
+      "only_a": 152,
+      "only_b": 45,
+      "p": 8.956372819028382e-15
+    },
+    "oracle_single_vs_noisy_single": {
+      "n": 500,
+      "only_a": 321,
+      "only_b": 9,
+      "p": 1.0776435232246548e-82
+    },
+    "oracle_debate_vs_oracle_single": {
+      "n": 200,
+      "only_a": 19,
+      "only_b": 18,
+      "p": 1.0
+    },
+    "arabic_oracle_vs_oracle_single": {
+      "n": 93,
+      "only_a": 3,
+      "only_b": 14,
+      "p": 0.012725830078125
+    }
+  }
+}

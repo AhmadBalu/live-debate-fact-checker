@@ -1,0 +1,949 @@
+% =====================================================================
+%  Live Debate Fact-Checking with a Multi-Agent Orchestrator
+%  NLP course project -- proposal and evaluation protocol
+%
+%  Build:  pdflatex main && bibtex main && pdflatex main && pdflatex main
+%  Style:  ACL (acl.sty), two-column, author-identified (final option)
+%
+%  Template deviations (see README.md):
+%    1. \usepackage{times} is NOT loaded: the TeX Live installation lacks
+%       inconsolata (the ACL template's mono font) and the times family
+%       renders poorly at 11pt.  Latin Modern (default) is used instead.
+%    2. siunitx and algorithm2e are unavailable in this installation; no
+%       numeric-alignment or pseudocode environments are used as a result.
+%    3. The ASCII-art pipeline diagram of the Markdown draft is replaced
+%       by a TikZ figure (Figure 1) drawn for print width.
+% =====================================================================
+\documentclass[11pt]{article}
+
+\usepackage[final]{acl}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usepackage{url}
+\usepackage{enumitem}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage[font=small,labelfont=bf,skip=4pt]{caption}
+
+\usetikzlibrary{arrows,positioning,calc,fit,shapes.geometric}
+
+% Table padding: the wide (two-column-spanning) tables carry 4 columns, so the
+% default \tabcolsep of 6pt costs 2*4*6 = 48pt of padding against a 455.24pt
+% text block.  Reducing to 4pt costs 32pt and keeps the width sums legal.
+\setlength{\tabcolsep}{4pt}
+
+% ---- numeric-status convention -------------------------------------
+% A value taken from published work is marked  \rep{...}  (reported).
+% A value this project sets as a goal is marked  \tgt{...}  (target).
+\newcommand{\rep}[1]{#1}
+\newcommand{\tgt}[1]{#1$^{\dagger}$}
+\newcommand{\tgtm}{\dagger}
+
+% ---- listing style ------------------------------------------------
+\definecolor{pblue}{rgb}{0.10,0.25,0.60}
+\definecolor{pgrey}{rgb}{0.45,0.45,0.45}
+\lstset{basicstyle=\ttfamily\small,keywordstyle=\color{pblue}\bfseries,
+         commentstyle=\color{pgrey}\itshape,numbers=left,
+         numberstyle=\tiny\color{pgrey},frame=leftline,breaklines=true,
+         columns=fullflexible,upquote=true,showstringspaces=false,
+         xleftmargin=2.4em,framexleftmargin=2.4em}
+\lstdefinelanguage{PydanticLike}{morekeywords={class,def,return,None,True,False,str,int,float,bool,Literal,List,Optional}}
+
+% ---- tikz styles --------------------------------------------------
+\tikzset{
+  stage/.style={draw,rounded corners=2pt,align=center,font=\footnotesize,
+                inner sep=3pt,text width=78mm,minimum height=8mm},
+  input/.style={draw,fill=gray!12,rounded corners=2pt,align=center,
+                font=\scriptsize,inner sep=3pt,text width=42mm},
+  outbox/.style={draw,fill=blue!8,rounded corners=2pt,align=center,font=\scriptsize,
+              inner sep=3pt,text width=42mm},
+  flow/.style={->,>=stealth,thick,draw=gray!70},
+  lbl/.style={font=\scriptsize,align=center,fill=white,inner sep=1pt}
+}
+
+\title{Live Debate Fact-Checking with a Multi-Agent Orchestrator:\\
+       A Design and Evaluation Protocol for Bilingual, Speech-Native Claim Verification}
+\author{Faisal Alkhalili \and Ahmad Balubaid \and Mohammed Fouad \\
+  Effat University \\
+  NLP Course Project}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Misinformation in live debate is primarily a \emph{temporal} and \emph{modal} problem: claims are
+spoken, and they are checked hours or days later, in text, after the audience has moved on. This
+paper proposes a design for a live debate fact-checker that transcribes participant speech
+streaming, extracts check-worthy claims, verifies them against multiple evidence sources with a
+population of role-specialised language-model agents, and renders attributable verdicts to a
+shared display while the speaker is still talking. A systematic review of \rep{27} published
+studies across automated fact-checking, multi-agent verification, live fact-checking systems,
+streaming speech recognition, and Arabic misinformation research reveals that the required
+components exist but have never been integrated under an explicit latency budget, and that four
+gaps remain open: speech-to-verdict latency, agentic verification under a deadline,
+speech-native claim extraction, and Arabic live fact-checking. The contribution of this paper is
+therefore a fully specified architecture together with a six-layer evaluation protocol and a
+composite acceptance metric, \textsc{AVeriTeC-Live}, that scores a claim as verified only when
+the verdict is correct, the evidence is sound, and the verdict arrives within the budget; the
+decisive design number is a derived minimum chunk interval of \rep{5}\,s imposed by the
+hosted-ASR metering model, which fixes a realistic end-to-end p95 of \tgt{10}\,s against a
+\rep{14}\,s claim-to-citation latency reported for deployed commercial systems. No experimental
+results are claimed here; the paper states the falsification criteria that would invalidate the
+design.
+\end{abstract}
+
+\noindent\textbf{Keywords:} automated fact-checking, multi-agent systems, large language models,
+streaming speech recognition, evidence retrieval, real-time systems, Arabic NLP
+
+\section{Introduction}
+
+Misinformation is not only a text problem. Its most consequential form in a live setting is spoken:
+a statistic asserted on camera, a figure repeated on air, a health rumour voiced to a live
+audience. Professional fact-checking organisations respond in hours to days, producing written
+reports for an audience that has already consumed the claim uncorrected. Two gaps follow. The
+first is temporal: the correction arrives after the belief has formed. The second is modal: the
+automated fact-checking literature overwhelmingly assumes \emph{text} input, whereas a live debate
+is speech, fragmented by interruption, hesitation, and overlap between participants.
+
+Two research communities have produced the ingredients for closing these gaps, but they have not
+combined them. The \emph{automated fact-checking} community has converged on a stable pipeline of
+claim detection, evidence retrieval, and verdict prediction, and has matured its ground truth from
+synthetic Wikipedia claims \citep{thorne-etal-2018-fever,thorne-etal-2018-shared} to real claims
+annotated by professional fact-checkers with temporal guarantees about their evidence
+\citep{schlichtkrull-etal-2023-averitec,schlichtkrull-etal-2024-automated}. The
+\emph{agentic verification} community has answered the unreliability of single-agent prompting
+with role-specialised agents that retrieve, critique, and adjudicate
+\citep{nguyen-etal-2026-debating,trinh-etal-2025-towards,he-etal-2026-debating,
+ning-etal-2025-mad,gawas-2026-insightswarm}. Separately, the \emph{streaming speech recognition}
+community has made real-time transcription accurate enough for live use
+\citep{radford-etal-2023-robust,machacek-etal-2023-turning,bevilacqua-etal-2024-whispy,
+bruzzone-etal-2025-sink,wang-etal-2024-efficient}.
+
+The integration is not a matter of assembly. Each component's operating constraints \emph{tighten}
+the others when combined. Most visibly, hosted automatic speech recognition (ASR) is a file-upload
+interface rather than a streaming interface, and its metering model forbids chunks shorter than a
+fixed floor; a system that is otherwise capable of sub-second transcription therefore cannot
+achieve a sub-second end-to-end verdict without changing its cost structure. Any design that
+ignores this produces a latency claim that cannot be met. This paper treats the latency budget
+as a first-class design constraint and derives it explicitly (Section~\ref{sec:chunking}).
+
+This paper contributes the following.
+
+\begin{itemize}[leftmargin=1.4em,itemsep=1pt,topsep=3pt]
+\item A systematic review of \rep{27} published studies across five literatures, organised
+      methodologically by approach rather than paper by paper, with a five-part gap analysis
+      (Section~\ref{sec:related}).
+\item A restated problem definition in which verification quality and delivery deadline are
+      explicitly coupled, rather than treated as independent engineering requirements
+      (Section~\ref{sec:problem}).
+\item A fully specified four-agent architecture and multi-room application design, including a
+      derived chunking policy for hosted ASR and a derived latency budget
+      (Section~\ref{sec:system}).
+\item A six-layer evaluation protocol with a composite acceptance metric, \textsc{AVeriTeC-Live},
+      a mandatory baseline set, and an explicit statistical protocol
+      (Section~\ref{sec:eval}).
+\item Six falsification criteria that would cause the design to be abandoned or descoped
+      (Section~\ref{sec:validity}).
+\end{itemize}
+
+\subsection{Structure and correspondence with the assignment requirements}
+\label{sec:correspondence}
+
+Table~\ref{tab:correspondence} states where each required deliverable is addressed, so that the
+correspondence between the assignment requirements and the sections of this paper can be
+checked directly.
+
+\begin{table}[t]
+\centering
+\small
+\caption{Correspondence between the assignment requirements and the sections that address
+them. Requirement numbers follow the assignment brief.}
+\label{tab:correspondence}
+\begin{tabularx}{\columnwidth}{@{}>{\bfseries}r X@{}}
+\toprule
+\textbf{No.} & \textbf{Requirement and where it is addressed} \\
+\midrule
+1 & Scope, problem definition, and the literature review of the problem:
+Sections~\ref{sec:problem} and~\ref{sec:related} \\
+\addlinespace
+2 & The collected published studies: Appendix~\ref{app:corpus}
+(\rep{27} studies, Table~\ref{tab:corpus}) \\
+\addlinespace
+3 & The review paper, with the findings expressed as gaps:
+Section~\ref{sec:related} and Table~\ref{tab:gaps} (G1--G5) \\
+\addlinespace
+4 & The restated problem definition: Section~\ref{sec:problem},
+with the formal statement in Equations~\ref{eq:event}--\ref{eq:verdicts} \\
+\addlinespace
+5 & The proposed techniques: Section~\ref{sec:system}
+(architecture, orchestration, chunking policy, latency budget, application design) \\
+\addlinespace
+6 & The evaluation measures for the experiments: Section~\ref{sec:eval}
+and Table~\ref{tab:eval} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Related Work}
+\label{sec:related}
+
+The literature relevant to live debate fact-checking is organised below by \emph{approach}, with
+the point at which each approach stops. A full enumeration of the surveyed corpus, with
+per-study contributions, appears in Appendix~\ref{app:corpus}.
+
+\subsection{Claim detection, evidence retrieval, and verdict prediction}
+
+The canonical formulation of automated fact-checking decomposes the task into a three-stage
+pipeline: decide whether a sentence constitutes a check-worthy claim, retrieve evidence for it,
+and predict a verdict conditional on that evidence
+\citep{thorne-etal-2018-fever,thorne-vlachos-2018-automated,guo-etal-2022-survey}. The
+formulation has proved durable, and the survey literature treats evidence retrieval --- not
+verdict classification --- as the dominant error source
+\citep{lazarski-etal-2021-using,panchendrarajan-zubiaga-2024-claim}. Two developments qualify
+it. First, the ground truth has shifted from synthetic claims toward real ones: datasets
+requiring both unstructured and structured evidence
+\citep{aly-etal-2021-fact}, and real-world claims from fifty fact-checking organisations with
+question--answer evidence pairs and justifications
+\citep{schlichtkrull-etal-2023-averitec}, assessed under a metric that requires a correct
+verdict \emph{and} sound evidence \citep{schlichtkrull-etal-2024-automated}. Second, the
+evaluation of evidence quality itself has become a measurement problem in its own right, with
+scorers that decompose evidence into atomic facts and score precision and recall against a
+reference \citep{akhtar-etal-2024-ev2r}.
+
+The approach stops at text. Every dataset above is a corpus of written claims, and the pipeline
+assumes the claim has already been delimited and normalised. A live debate supplies neither
+guarantee, and no surveyed benchmark scores a claim that was extracted from speech.
+
+\subsection{Multi-agent verification}
+
+The second approach addresses a different failure: large language models produce fluent,
+confident, and occasionally fabricated verification, and single-agent prompting does not fix it.
+The response is to replace one call with a population of agents holding deliberately different
+roles, letting them retrieve independently, challenge one another, and submit to a judge.
+Training-free debate with judge-guided consensus reduces hallucination relative to single-agent
+prompting \citep{nguyen-etal-2026-debating}; decomposing a claim into parsing, query generation,
+retrieval, and synthesis across specialised agents improves scalability
+\citep{trinh-etal-2025-towards}; framing verification explicitly as a debate improves on
+single-agent methods for claims requiring multifaceted evidence \citep{he-etal-2026-debating}; and
+extending the pattern to long-form factuality yields a weighted evaluation scheme
+\citep{ning-etal-2025-mad}. The most complete system in this line adds a validation agent that
+fetches and checks every cited URL, reports source hallucination falling from
+\rep{15--30\%} to below \rep{3\%}, and reaches an F1 of \rep{0.81} against \rep{0.68} for a
+zero-shot baseline on a 100-claim derived set \citep{gawas-2026-insightswarm}.
+
+The approach stops at the deadline. The gains above are measured offline, on claims supplied in
+text, with no wall-clock constraint, and the reported median end-to-end latency of the most
+complete system is \rep{47}\,s \citep{gawas-2026-insightswarm} --- usable for a research
+artifact, unusable for a live debate. How many agent rounds to run, and which to abandon when
+time runs out, is unstudied.
+
+\subsection{Live fact-checking systems}
+
+The third approach builds the whole pipeline and accepts text-only input, or speech without
+agentic verification. The closest prior art to the present design is a complete live audio
+fact-checking platform that transcribes with Whisper under voice activity detection, normalises
+claims, decomposes each claim into questions, retrieves from several search engines and an
+internal index of \rep{280K} fact-checks, reranks with a multilingual cross-encoder, and
+verifies by entailment, reporting macro-averaged precision, recall, and F1 of \rep{82.59},
+\rep{85.78}, and \rep{83.92} against professional fact-checkers on the claims they had verified
+\citep{venkatesh-setty-2024-livefc}. A separate line of work attacks latency through an
+incremental knowledge graph and reinforcement-learned evidence selection, reporting precision of
+\rep{94.6\%}, recall of \rep{87.3\%}, and \rep{1.4}\,s per claim on a Korean live-stream corpus
+\citep{saad-etal-2026-algorithmic} for the text-processing context in which it operates.
+Hybrid architectures that route between a knowledge graph, a language model, and a search agent
+have also been shown to improve interpretability \citep{kolli-etal-2025-hybrid}. Industry
+systems confirm both feasibility and demand: commercial live fact-checking reported
+\rep{757} claims detected in a televised debate \citep{factiverse-2026-live}, and an open-source
+live debate checker demonstrates the full asynchronous pattern of streaming transcription,
+multi-turn claim extraction, and asynchronously triggered verification
+\citep{stanzo-2024-live}.
+
+The approach stops at integration. No surveyed system combines low latency, agentic
+multi-source verification, and evidence-grounded citation. The speech-native system does not
+report a latency distribution; the fast system is not speech-native and is not agentic; the
+commercial system is not publicly benchmarked; and the open-source system reports no evaluation.
+
+\subsection{Streaming speech recognition}
+
+The fourth approach is the front end. Whisper is multilingual and robust but was designed for
+offline, complete audio \citep{radford-etal-2023-robust}, so real-time behaviour must be
+retrofitted. Streaming policies based on agreement between successive hypotheses achieve
+\rep{3.3}\,s average delay at a word error rate \rep{2\%} above offline transcription
+\citep{machacek-etal-2023-turning}; a Levenshtein-agreement variant reaches
+\rep{0.88--1.66}\,s delay \citep{bevilacqua-etal-2024-whispy}; buffer merging with
+model-level parallelisation holds \rep{2.4}\,s at five concurrent clients
+\citep{bruzzone-etal-2025-sink}; and edge-oriented optimisation reaches per-word delay below one
+second on portable hardware \citep{wang-etal-2024-efficient}.
+
+The approach stops at a missing interface. Every one of these results is for a \emph{locally
+hosted} model whose weights are available to the system. Where transcription is instead
+delegated to a hosted inference service, the interface is a file upload with a metering model
+\citep{groq-2025-speech,groq-2025-limits}, and the cost of that model propagates directly into
+the achievable latency, as derived in Section~\ref{sec:chunking}.
+
+\subsection{Arabic and multilingual misinformation}
+
+The fifth approach addresses language coverage, and it is the thinnest. Arabic fake-news
+detection has been pursued with neural and transformer models, and the difficulty of the
+low-resource setting is acknowledged directly \citep{saad-etal-2026-algorithmic}; multi-dialect
+Arabic speech has received dedicated benchmark and detection work, with data scarcity, complex
+morphology, and non-standard orthography identified as compounding obstacles
+\citep{elsetohy-etal-2025-arfake}. The consequence for this project is structural rather than
+incidental: the fact-checking benchmarks surveyed in Section~2.1 are English, and no Arabic
+live-fact-checking dataset exists. Arabic claim-verification quality therefore cannot be
+measured against a standard, and must be assessed against a corpus the project constructs.
+
+\subsection{Gap analysis}
+\label{sec:gap}
+
+Table~\ref{tab:gaps} states the five gaps that follow from the survey. They are ordered by
+severity for this design, and each is addressed by a specific mechanism later in the paper.
+
+\begin{table*}[t]
+\centering
+\small
+\caption{The five gaps identified by the literature review, and the mechanism proposed in this
+paper to address each. \emph{Thread} names the literature area in which the gap originates.}
+\label{tab:gaps}
+\begin{tabularx}{\textwidth}{@{}p{0.052\textwidth}p{0.110\textwidth}Xp{0.285\textwidth}@{}}
+\toprule
+\textbf{ID} & \textbf{Thread} & \textbf{Gap} & \textbf{Mechanism in this paper} \\
+\midrule
+G1 & Live systems, ASR &
+No system simultaneously achieves a bounded end-to-end latency \emph{and} agentic,
+multi-source, citation-grounded verdicts. Speech-native systems report no latency
+distribution; fast systems are not agentic. &
+Per-stage latency budget with a derived chunk interval
+(Section~\ref{sec:chunking}); p50 and p95 reported separately \\
+\addlinespace
+G2 & Multi-agent verification &
+Multi-agent debate is evaluated offline on text, with no deadline. The interaction between
+number of agent rounds and a wall-clock budget is unstudied. &
+Confidence-gated debate depth with early termination; the deadline is a design parameter of
+the orchestrator, not an accident (Section~\ref{sec:orchestrator}) \\
+\addlinespace
+G3 & Claim detection, live systems &
+Debate claims arrive as fragmented, error-bearing speech. Claim extraction over speech is
+practised but not evaluated as a task. &
+Normalisation and multi-turn context in the extraction agent; claim detection scored
+separately from verification (Section~\ref{sec:eval}) \\
+\addlinespace
+G4 & Arabic &
+No Arabic live-fact-checking dataset exists, so Arabic claim-verification quality cannot be
+measured against a standard. &
+A constructed, released, labelled Arabic claim set; per-language reporting of every metric
+(Section~\ref{sec:arabic}) \\
+\addlinespace
+G5 & Evaluation &
+No metric jointly scores verdict correctness, evidence quality, latency, and claim coverage.
+Existing metrics each cover one axis. &
+\textsc{AVeriTeC-Live}: correctness, evidence, and timeliness must all hold simultaneously
+(Section~\ref{sec:metric}) \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+\section{Problem Definition}
+\label{sec:problem}
+
+\subsection{Scope}
+
+The system ingests live microphone audio from $K \geq 2$ debate participants, each captured as a
+\emph{separate} stream by the participant's own browser, in Arabic and/or English. A room is
+created by URL; a second participant joins the same link from their own device and enters a
+display name. Two interaction modes are supported: a structured debate with turn-taking, and an
+open-talk mode in which both participants speak simultaneously. The system produces, for every
+check-worthy claim, a verdict with a confidence score, evidence citations, and a one-line
+justification, rendered on a shared display that names the speaker. The system is out of scope
+for: full autonomy without human oversight; deepfake and synthetic-speech detection; opinion
+and satire classification beyond check-worthiness filtering; and persistence of verdicts beyond
+the session.
+
+\subsection{Formal statement}
+
+Let $A = (a_1, \ldots, a_K)$ be the concurrent audio streams of a session, and let
+$\mathcal{C} = \{c_1, \ldots, c_n\}$ be the set of check-worthy claims uttered in it. For each
+claim $c_i$, the system must emit an event (Equation~\ref{eq:event})
+
+\begin{equation}
+\begin{aligned}
+e_i = \big(\, &\mathrm{speaker}(c_i),\; \mathrm{ts}(c_i),\; \mathrm{text}(c_i),\\
+             &\mathrm{verdict}(c_i),\; \mathrm{conf}(c_i),\; \mathcal{E}_i,\; \mathrm{reason}_i \big),
+\end{aligned}
+\label{eq:event}
+\end{equation}
+
+where the verdict label takes one of five values (Equation~\ref{eq:verdicts}),
+\begin{equation}
+\begin{aligned}
+\mathrm{verdict}(c_i) \in \{\, &\text{\textsc{True}},\ \text{\textsc{False}},\
+ \text{\textsc{Mixed}},\\
+ &\text{\textsc{Unverifiable}},\ \text{\textsc{Outdated}}\,\},
+\end{aligned}
+\label{eq:verdicts}
+\end{equation}
+ $\mathcal{E}_i$ is a non-empty set of evidence
+items each carrying a resolved URL and a support or contradiction flag, and $\mathrm{ts}$ is the
+moment the claim was spoken. The requirement is that for every $c_i \in \mathcal{C}$:
+
+\begin{enumerate}[leftmargin=1.6em,itemsep=1pt,topsep=2pt]
+\item the claim is detected from streaming, speaker-attributed, normalised speech;
+\item it is verified against current multi-source evidence by an ensemble of role-specialised
+      agents reaching a consensus verdict;
+\item the emitted event carries a calibrated confidence and \emph{validated} citations, where a
+      citation is validated only if its URL was fetched and its content was found to support or
+      contradict the claim;
+\item the event is delivered within a wall-clock budget $B$ measured from $\mathrm{ts}(c_i)$,
+      with $B$ set to \tgt{p95 $\leq$ 10\,s} and \tgt{p50 $\leq$ 8\,s};
+\item the same guarantees hold in Arabic and English, with metrics reported per language.
+\end{enumerate}
+
+The coupling in requirement 4 is the substance of the problem. Verification quality is
+increasing in the number of agent rounds and in the number of retrieved sources, while delivery
+imposes a hard ceiling on both. The orchestrator's task is therefore not how to verify well, but
+how to maximise verification quality \emph{subject to} the budget, with graceful degradation
+when the budget is nearly exhausted. This is a constrained-optimisation problem, not an
+engineering sequencing problem, and it is the part of the design that the surveyed literature
+does not address.
+
+\section{Proposed System}
+\label{sec:system}
+
+\subsection{Architecture}
+
+Figure~\ref{fig:arch} shows the pipeline. The design has four agents behind a session manager,
+with the application layer above and the output layer below.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+    node distance=2.2mm,
+    every node/.style={transform shape},
+    stage/.style={draw,rounded corners=2pt,align=center,font=\scriptsize,
+                  inner sep=2.5pt,text width=39mm,minimum height=7mm},
+    input/.style={draw,fill=gray!12,rounded corners=2pt,align=center,
+                  font=\scriptsize,inner sep=2.5pt,text width=19mm},
+    outbox/.style={draw,fill=blue!8,rounded corners=2pt,align=center,font=\scriptsize,
+                  inner sep=2.5pt,text width=39mm},
+    flow/.style={->,>=stealth,thick,draw=gray!70},
+    lbl/.style={font=\tiny,align=center,fill=white,inner sep=1pt}
+  ]
+  \node[input] (d1) {Debator 1\\browser mic};
+  \node[input, below=of d1] (d2) {Debator 2\\browser mic};
+  \node[input, below=of d2] (obs) {Observers\\(read-only)};
+
+  \node[stage, right=4mm of d2] (sm) {\textbf{Session manager} (FastAPI) --- per-speaker audio
+      buffers, VAD, adaptive chunk assembler, room and claim ledger};
+
+  \node[stage, below=of sm] (a1) {\textbf{A1 \ Transcription} --- Groq
+      \texttt{whisper-large-v3-turbo}, \texttt{verbose\_json}, word and segment timestamps,
+      per-speaker channel};
+  \node[stage, below=of a1] (a2) {\textbf{A2 \ Claim extraction} --- local LLM, bilingual prompt,
+      streaming JSONL, multi-turn session context, check-worthiness filter};
+  \node[stage, below=of a2] (a3) {\textbf{A3 \ Verification} --- query decomposition, hybrid
+      retrieval, cross-encoder reranking, Pro/Con agents, judge consensus, per-URL validation};
+  \node[stage, below=of a3] (a4) {\textbf{A4 \ Aggregator} --- trust-weighted consensus,
+      staleness check, confidence gating};
+
+  \node[outbox, below=of a4] (facts) {\texttt{/Facts} display --- verdict cards, speaker names,
+      confidence, evidence links, running tally (SSE)};
+  \node[outbox, below=of facts] (room) {Room view --- live transcript, mic meters, active speaker};
+
+  \draw[flow] (d1.east) -- ++(3mm,0) |- (sm.west);
+  \draw[flow] (d2.east) -- (sm.west);
+  \draw[flow] (obs.east) -- ++(3mm,0) |- (room.east);
+  \draw[flow] (sm.south) -- (a1.north);
+  \draw[flow] (a1.south) -- (a2.north);
+  \draw[flow] (a2.south) -- (a3.north);
+  \draw[flow] (a3.south) -- (a4.north);
+  \draw[flow] (a4.south) -- (facts.north);
+  \draw[flow] (facts.south) -- (room.north);
+  \draw[flow] (a4.east) -- ++(3mm,0) |- node[pos=0.15, lbl] {Redis pub/sub} (facts.east);
+\end{tikzpicture}
+\caption{The proposed architecture. Each participant's browser captures their own microphone as a
+separate stream, so speaker identity is known at the transport layer and no diarisation model is
+required. The four agents are independent: the transcription agent consumes audio chunks,
+extraction consumes transcript windows, verification consumes claims, and aggregation consumes
+verdicts. Stage budgets in Section~\ref{sec:budget} bound the whole path.}
+\label{fig:arch}
+\end{figure}
+
+Two design consequences of Figure~\ref{fig:arch} deserve emphasis. First, because each
+participant sends a separate stream, speaker attribution is obtained at the transport layer for
+free; this removes both a diarisation model and the latency it costs, at the price of breaking
+down when participants share a device. A shared-device fallback is therefore specified, with
+attribution degraded to the room host. Second, the agent boundary is also the failure boundary:
+each stage has its own timeout, and a stage that fails degrades its output rather than the
+pipeline.
+
+\subsection{Orchestration and degradation}
+\label{sec:orchestrator}
+
+The orchestrator maintains a per-room state machine
+$(\textsc{Created} \rightarrow \textsc{Live} \rightarrow \textsc{Paused} \rightarrow
+\textsc{Ended})$, plus an error branch that recovers to $\textsc{Live}$. It enforces bounded
+backpressure with drop-oldest semantics on the transcription queue and drop-newest semantics on
+the verification queue, so that neither a slow verifier nor a stalled client can cause unbounded
+memory growth or block microphone ingest. Latency control takes four forms: a per-stage timeout
+budget; parallel execution of evidence retrieval branches; a claim-level cache keyed on embedding
+similarity, which returns a stored verdict in under a second for a re-raised claim, an event
+common in debate; and confidence gating, which skips verification for claims the extraction agent
+marks as non-check-worthy or low-confidence.
+
+The response to a deadline that is nearly exhausted is the design's most distinctive element.
+Agent rounds are not run to completion by default. The judge monitors elapsed time against the
+remaining budget and terminates the debate early, emitting the current consensus with a
+proportionally reduced confidence. A claim that cannot be verified within the budget is emitted
+as \textsc{Unverifiable} rather than guessed, because a display that asserts a verdict it cannot
+support is worse than one that admits ignorance.
+
+\subsection{Chunking policy for hosted ASR}
+\label{sec:chunking}
+
+The transcription agent uses a hosted Whisper service
+\citep{groq-2025-speech}. Two properties of that interface determine the rest of the design.
+First, it is a \emph{file upload} endpoint, not a streaming endpoint: audio must be buffered and
+then submitted. Second, it meters \emph{audio seconds per hour} and applies a minimum billable
+length of \rep{10}\,s per request \citep{groq-2025-limits}. Let $C$ be the chunk interval in
+seconds. The billed audio-seconds per wall-clock minute is $600/C$, and the free tier permits
+$7200/60 = 120$ billed audio-seconds per minute. Therefore
+
+\begin{equation}
+\frac{600}{C} \leq 120 \;\Rightarrow\; C \geq 5\,\mathrm{s},
+\label{eq:chunk-a}
+\end{equation}
+\begin{equation}
+\frac{60}{C} \leq 20\;\mathrm{RPM} \;\Rightarrow\; C \geq 3\,\mathrm{s},
+\label{eq:chunk-b}
+\end{equation}
+
+where the second constraint is the requests-per-minute limit. The binding constraint is
+therefore $C \geq \rep{5}\,\mathrm{s}$, and the transcription stage alone contributes
+approximately $C + \rep{0.8}\,\mathrm{s} \approx \rep{5.8}\,\mathrm{s}$ at the floor. This is
+the single most important derived quantity in the design, and it is the reason a sub-three-second
+end-to-end target is not reachable through this route.
+
+Rather than chunking on a fixed clock, the policy emits a chunk when any of three conditions
+fires: voice activity detection has found \rep{500}\,ms of silence and the elapsed time is at
+least \rep{5}\,s; \rep{10}\,s of continuous speech have elapsed, capping chunk size to preserve
+metering headroom; or the participant has stopped speaking. Silence costs no request and no
+billing, and a natural pause is both the lowest-latency and the highest-quality flush point,
+since Whisper favours complete sentences. The policy yields chunks of \rep{5--10}\,s in
+practice and holds metering utilisation near \rep{50--70\%}.
+
+Two failure modes are handled explicitly. A rate-limit response triggers a backoff that honours
+the advertised retry interval and demotes the request in the queue, and it never propagates as a
+crash. A failed chunk is rendered as an explicit inaudible marker in the transcript, because a
+display that silently omits speech implies that nothing was said.
+
+\subsection{Latency budget}
+\label{sec:budget}
+
+Table~\ref{tab:latency} gives the derived budget. The transcription term dominates and is the
+only stage not fully under the system's control, which is why the stretch target of a local
+streaming ASR front end \citep{bevilacqua-etal-2024-whispy,wang-etal-2024-efficient} is the only
+route to a sub-three-second end-to-end figure.
+
+\begin{table}[t]
+\centering
+\small
+\caption{Derived end-to-end latency budget. The transcription term is set by the metering-derived
+floor of Equations~\ref{eq:chunk-a}--\ref{eq:chunk-b}; the remaining terms are design budgets.}
+\label{tab:latency}
+\begin{tabular}{@{}p{0.46\columnwidth}p{0.17\columnwidth}p{0.22\columnwidth}@{}}
+\toprule
+\textbf{Stage} & \textbf{p95} & \textbf{Controlled by} \\
+\midrule
+Audio capture to chunk ready & \rep{5.0}\,s & Metering floor (Eqs.~\ref{eq:chunk-a}--\ref{eq:chunk-b}) \\
+Chunk submit to transcript & \rep{0.8}\,s & Hosted inference \\
+Transcript to extracted claims & \rep{1.0}\,s & Local LLM, streaming JSONL \\
+Claims to retrieved, reranked evidence & \rep{1.2}\,s & Parallel retrieval, reranker \\
+Evidence to verdict & \rep{1.8}\,s & Agent rounds, URL validation \\
+Aggregation to render & \rep{0.2}\,s & Local merge, push \\
+\midrule
+\textbf{Total} & \textbf{\rep{10.0}\,s} & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The median is materially better than the 95th percentile, and the two must be reported
+separately. The chunk-fill term is the only large variable component: a claim spoken just
+before a natural pause waits almost nothing for the flush, whereas a claim spoken into a
+continuing sentence waits the full \rep{5}\,s. Assuming roughly uniform placement, the median
+fill wait is about \rep{2.5}\,s, giving a p50 of approximately \rep{7.5}\,s against a p95 of
+\rep{10}\,s. Quoting only the median would understate the tail that a viewer actually
+experiences during a long uninterrupted turn. For context, deployed commercial live
+fact-checking has been reported at roughly \rep{14}\,s from claim to on-screen citation
+\citep{factiverse-2026-live}, so a \tgt{10}\,s p95 is competitive rather than conservative.
+
+\subsection{Application design}
+
+A room is materialised on first visit to a path such as \texttt{/Debate1}. The host enters a
+display name and grants microphone access; the browser's media recorder then streams Opus chunks
+over a WebSocket. A second participant opens the same URL from a different device, enters a name,
+and joins. In structured mode the user interface enforces turn-taking and highlights the active
+speaker; in open-talk mode turn management is removed entirely, and claims from both speakers
+must still be extracted and verified. Because the pipeline is speaker-scoped from the outset,
+open-talk mode requires no branch in the pipeline --- it is, instead, a stricter test of claim
+extraction under fragmentation, and a distinct evaluation condition.
+
+The output surface is a dedicated broadcast view intended for projection. Each fact-check card
+carries the speaker's name, colour-coded per participant; the claim text; a verdict badge; a
+confidence bar; clickable evidence links; a one-line justification; a relative timestamp; and a
+running tally of verdict counts for the session. Cards for false and mixed verdicts are
+emphasised, while true verdicts are rendered compactly so that the display remains readable.
+The purpose is to make misinformation visible and attributable at the moment of utterance, which
+is the product's central claim and the reason the display names people.
+
+\subsection{Arabic support}
+\label{sec:arabic}
+
+Arabic is treated as a first-class path rather than a translation of the English one:
+dedicated claim-extraction prompts, Arabic knowledge-base sources, right-to-left rendering
+throughout the interface, and per-language reporting of every metric in
+Section~\ref{sec:eval}. Because no Arabic live-fact-checking dataset exists
+(Section~2.5), the project constructs a labelled Arabic live-debate claim set with
+speaker attribution, verdict label, and evidence spans, and releases it. This is a genuine
+contribution rather than a workaround, and it is the only honest way to report Arabic quality.
+Claims that cannot be resolved in Arabic fall back to English authoritative sources through
+query-time translation, with the fallback recorded in the event metadata so that it can be
+excluded from the Arabic-only analysis.
+
+\section{Evaluation Protocol}
+\label{sec:eval}
+
+Evaluation is layered because the system spans transcription, claim detection, retrieval,
+classification, calibration, and real-time delivery, and a single metric would hide which layer
+fails. Table~\ref{tab:eval} summarises the six layers, their measures, and the acceptance
+thresholds, which are all targets rather than predictions of performance.
+
+\begin{table*}[t]
+\centering
+\small
+\caption{The six evaluation layers. Thresholds are targets set by this project; measures marked
+with a dagger are computed from a frozen held-out split, and every layer is reported
+separately for Arabic and English.}
+\label{tab:eval}
+\begin{tabularx}{\textwidth}{@{}p{0.125\textwidth}p{0.375\textwidth}Xp{0.155\textwidth}@{}}
+\toprule
+\textbf{Layer} & \textbf{Measures} & \textbf{Rationale} & \textbf{Acceptance} \\
+\midrule
+L1 Transcription &
+Word and character error rate per language; diacritisation normalisation rate for Arabic;
+segment latency (end of speech to transcript available) &
+Segment latency is the dominant term in the total budget and must be measured directly rather
+than inferred. Arabic diacritisation is accuracy-relevant and rarely reported. &
+WER \tgt{$<12\%$} (en), \tgt{$<20\%$} (ar) \\
+\addlinespace
+L2 Claim detection &
+Precision, recall, F1 against the labelled claim set; coverage (fraction of spoken check-worthy
+claims surfaced); noise rate; over-segmentation rate &
+Check-worthiness is the least standardised of the three pipeline stages
+\citep{panchendrarajan-zubiaga-2024-claim}, and speech is a harder input than text, so the
+layer is scored separately rather than folded into the end-to-end number. &
+F1 \tgt{$>0.75$} \\
+\addlinespace
+L3 Evidence retrieval &
+Recall@$k$ at document and passage level; evidence F1 against gold spans;
+atomic-fact precision and recall \citep{akhtar-etal-2024-ev2r}; source-hallucination rate;
+evidence freshness (fraction published after the claim) &
+Evidence retrieval is the dominant error source in the fact-checking literature
+\citep{guo-etal-2022-survey}, and the per-URL validation agent exists specifically to drive
+source hallucination down \citep{gawas-2026-insightswarm}. Freshness preserves the temporal
+guarantee that motivates real-world claim datasets \citep{schlichtkrull-etal-2023-averitec}. &
+Hallucination \tgt{$<5\%$} \\
+\addlinespace
+L4 Verdict and calibration &
+Accuracy, macro-F1, weighted-F1 over the five verdicts; the \textsc{AVeriTeC} score requiring
+correct verdict and sound evidence \citep{schlichtkrull-etal-2024-automated}; expected
+calibration error and Brier score; macro-F1 against professional fact-checkers &
+Calibration matters because the display renders confidence to an audience: a stated confidence
+of \rep{0.9} must mean correct roughly nine times in ten. &
+Macro-F1 \tgt{$>0.80$} \\
+\addlinespace
+L5 System &
+End-to-end latency p50, p95, p99 per stage and total; throughput and concurrency; hosted-ASR
+consumption against the metering limits \citep{groq-2025-limits}; degradation rate under
+injected search or ASR failure &
+A system that exhausts its inference quota mid-session fails regardless of its accuracy, and
+the metering limits are a design input rather than an operational surprise. &
+p50 \tgt{$\leq8$\,s}, p95 \tgt{$\leq10$\,s} \\
+\addlinespace
+L6 Composite &
+\textsc{AVeriTeC-Live} (Section~\ref{sec:metric}); normalised concatenated score for
+dashboarding and comparison against offline baselines &
+No existing metric scores correctness, evidence, timeliness, and coverage jointly, which is the
+structural reason a live fact-checker can look strong on any single axis while failing in
+practice. &
+See Section~\ref{sec:metric} \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+\subsection{The AVeriTeC-Live metric}
+\label{sec:metric}
+
+A claim counts as \emph{verified} if and only if all three conditions hold: the predicted
+verdict matches the gold label; the retrieved evidence passes the quality threshold of the
+\textsc{AVeriTeC} scorer \citep{schlichtkrull-etal-2024-automated}; and the verdict was
+delivered within the latency budget. Averaged over all spoken check-worthy claims, this is
+$\textsc{AVeriTeC-Live}$, the headline number of the project. It is deliberately conjunctive: a
+correct verdict delivered late, or delivered without sound evidence, does not count, because
+neither outcome serves the audience that the system exists to inform. A second, purely
+descriptive score concatenates the layer metrics with a latency penalty, for dashboarding and
+for comparison against offline baselines.
+
+\subsection{Baselines}
+
+Table~\ref{tab:baselines} lists the mandatory baselines, each isolating one claimed contribution.
+
+\begin{table}[t]
+\centering
+\small
+\caption{Mandatory baselines and the contribution each isolates.}
+\label{tab:baselines}
+\begin{tabular}{@{}p{0.47\columnwidth}p{0.43\columnwidth}@{}}
+\toprule
+\textbf{Baseline} & \textbf{Isolates} \\
+\midrule
+Single-agent verification, no debate, no ensemble & The contribution of multi-agent orchestration (G2) \\
+Text-only claims injected directly & The front-end error contribution (G1, G3) \\
+English-only pipeline & The Arabic gap and the value of the mitigation (G4) \\
+Offline batch, no latency cap & The cost of the live constraint \\
+Keyword and rule baseline & A trivial floor \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Statistical protocol}
+
+Bootstrap confidence intervals over \rep{1,000} resamples are computed for per-claim
+correctness and for every aggregate; paired bootstrap is used for system-versus-system
+comparisons on the same claim set; effect sizes are reported alongside intervals rather than
+significance alone. A frozen held-out split is used for the final evaluation, with all prompt,
+chunk-size, and threshold tuning confined to development data, and a tuning log is kept. The
+headline metric and the baseline set are fixed before the final evaluation runs, because
+selection on the test set is the most common way a fact-checking result is inflated. Results
+are reported for Arabic and English separately, and the two are never pooled into a single
+figure without the per-language breakdown.
+
+\section{Threats to Validity and Falsification}
+\label{sec:validity}
+
+\subsection{Threats to validity}
+
+\paragraph{Construct validity.} A verdict is not truth. Gold labels derive from professional
+fact-checkers, who disagree with one another, and the annotation of real-world claim datasets is
+a standard rather than an oracle \citep{schlichtkrull-etal-2023-averitec}. Agreement with the
+standard is therefore reported separately from agreement with humans, and no claim of accuracy
+against truth is made.
+
+\paragraph{Internal validity.} Caching, chunk-size selection, and prompt iteration all touch the
+evaluation set. Mitigation is a frozen held-out split with development-only tuning and a
+documented tuning log.
+
+\paragraph{External validity.} The corpus is small and self-collected. Results transfer poorly
+to unscripted parliamentary speech, to different microphones, and to non-debate genres. The
+corpus composition is reported explicitly and the numbers are treated as indicative.
+
+\paragraph{Conclusion validity.} Multiple latency and accuracy metrics invite selective
+reporting. The headline metric and the baseline set are fixed in advance
+(Section~\ref{sec:metric}, Table~\ref{tab:baselines}) and the tuning log is published.
+
+\paragraph{Measurement risk.} Published word error rate figures were not measured on this
+system's audio. Word error rate is therefore measured on this project's own corpus rather than
+cited, and the two are not conflated.
+
+\subsection{Falsification criteria}
+
+The design is abandoned or descoped if any of the following holds.
+
+\begin{enumerate}[leftmargin=1.6em,itemsep=1pt,topsep=3pt]
+\item \textsc{AVeriTeC-Live} does not exceed the single-agent baseline at comparable latency,
+      meaning multi-agent debate adds nothing in the live setting and should be replaced by a
+      single call.
+\item Verdict macro-F1 falls below \tgt{0.75} on the live labelled set, meaning the pipeline is
+      not accurate enough to display publicly, whatever the latency.
+\item Source-hallucination rate exceeds \tgt{5\%}, meaning the system would mislead an audience
+      about its own evidence --- a worse outcome than admitting that a claim is unverifiable.
+\item p95 latency exceeds \tgt{14}\,s, meaning the result is no faster than deployed commercial
+      live fact-checking and the product framing must change.
+\item Arabic macro-F1 remains more than \tgt{15} points below English after the mitigations of
+      Section~\ref{sec:arabic}, meaning bilingual support is not viable at this scope and should
+      be descoped to an extension.
+\item The hosted inference quota is exhausted within a 30-minute session, meaning the operating
+      model cannot support the intended usage.
+\end{enumerate}
+
+\section{Limitations}
+
+This paper is a design and evaluation protocol. It reports no experimental results, and every
+performance threshold in it is a target rather than a measurement; the numbers attributed to
+prior work are those reported by those works and are cited accordingly. The proposed evaluation
+corpus is small and self-collected, and its results would be indicative rather than conclusive
+for the wider live-speech domain. Arabic claim-verification quality cannot currently be
+measured against any external standard, so the project must construct its own labelled
+resource, and the resulting figures would describe that resource rather than Arabic
+fact-checking in general. The hosted inference service imposes a latency floor that a local
+streaming front end would not, and the design accepts that floor rather than concealing it.
+Finally, the display names individuals, which raises a public-attribution concern that a purely
+technical evaluation does not capture.
+
+\section{Conclusion}
+
+Automated fact-checking has a settled three-stage pipeline, agentic verification has emerged as
+the remedy for the unreliability of single-agent prompting, streaming speech recognition has a
+settled family of low-latency techniques, and live fact-checking systems have demonstrated the
+concept on a real debate. The three have not been integrated, and the integration is not
+mechanical: each component's operating constraints tighten the others, most visibly in the fact
+that hosted ASR metering forbids the sub-five-second chunks that a three-second end-to-end
+target would require. This paper has specified a four-agent orchestrator, a multi-room
+application with per-participant capture and an attributable public display, a derived
+chunking policy with its honest latency consequence, a six-layer evaluation protocol, and a
+composite metric that requires correctness, evidence quality, and timeliness simultaneously.
+The decisive design quantity is a derived minimum chunk interval of \rep{5}\,s, which fixes a
+realistic p95 of \tgt{10}\,s. The design is stated with explicit criteria that would falsify it,
+and no experimental result is claimed here.
+
+\appendix
+
+\section{Enumerated Survey Corpus}
+\label{app:corpus}
+
+Table~\ref{tab:corpus} enumerates the \rep{27} studies surveyed. The thread labels are those of
+Section~\ref{sec:related}.
+
+\begin{table*}[t]
+\centering
+\footnotesize
+\caption{The surveyed corpus: \rep{27} distinct studies over \rep{28} rows, since Saad et
+al.\ (2026) \citep{saad-etal-2026-algorithmic} contributes to two threads (C2 and E2). A:
+automated fact-checking tasks and benchmarks. B: multi-agent LLM verification. C: live
+fact-checking systems. D: streaming speech recognition. E: Arabic and multilingual
+misinformation.}
+\label{tab:corpus}
+\begin{tabularx}{\textwidth}{@{}p{0.026\textwidth}p{0.180\textwidth}p{0.030\textwidth}X@{}}
+\toprule
+\textbf{ID} & \textbf{Study} & \textbf{Thr.} & \textbf{Contribution} \\
+\midrule
+A1 & Thorne et al.\ (2018) \citep{thorne-etal-2018-fever} & A & 185,445 claims against Wikipedia; SUPPORTED/REFUTED/NEI; the canonical three-stage pipeline. \\
+A2 & Thorne et al.\ (2018b) \citep{thorne-etal-2018-shared} & A & Shared task establishing evidence F1, label accuracy, and the composite score. \\
+A3 & Thorne and Vlachos (2018) \citep{thorne-vlachos-2018-automated} & A & Unified task formulations; isolated evidence as the discriminating variable. \\
+A4 & Guo et al.\ (2022) \citep{guo-etal-2022-survey} & A & Reference survey of the pipeline; evidence retrieval as the dominant error source. \\
+A5 & Lazarski et al.\ (2021) \citep{lazarski-etal-2021-using} & A & End-to-end NLP view; generalised claim verification still needs improvement. \\
+A6 & Panchendrarajan and Zubiaga (2024) \citep{panchendrarajan-zubiaga-2024-claim} & A & Dedicated review of check-worthiness detection, the least standardised stage. \\
+A7 & Aly et al.\ (2021) \citep{aly-etal-2021-fact} & A & Unstructured and structured (table) evidence; retrieval coverage of \rep{55\%} at passage level. \\
+A8 & Schlichtkrull et al.\ (2023) \citep{schlichtkrull-etal-2023-averitec} & A & 4,568 real-world claims from 50 organisations, with question--answer evidence and temporal guarantees. \\
+A9 & Schlichtkrull et al.\ (2024) \citep{schlichtkrull-etal-2024-automated} & A & Shared task; score requires correct verdict and sound evidence together. \\
+A10 & Akhtar et al.\ (2024) \citep{akhtar-etal-2024-ev2r} & A & Evidence-retrieval scorers over decomposed atomic facts. \\
+\midrule
+B1 & Nguyen et al.\ (2026) \citep{nguyen-etal-2026-debating} & B & Training-free multi-agent debate with judge-guided consensus. \\
+B2 & Trinh et al.\ (2025) \citep{trinh-etal-2025-towards} & B & Specialised agents for parsing, query generation, retrieval, and synthesis. \\
+B3 & He et al.\ (2026) \citep{he-etal-2026-debating} & B & Debate-driven verification for claims needing multifaceted evidence. \\
+B4 & Ning et al.\ (2025) \citep{ning-etal-2025-mad} & B & Debate-based verification for long-form factuality, with weighted metrics. \\
+B5 & Gawas (2026) \citep{gawas-2026-insightswarm} & B & Per-URL validation agent; source hallucination \rep{15--30\%} to \rep{$<3\%$}; F1 \rep{0.81}. \\
+\midrule
+C1 & Venkatesh and Setty (2024) \citep{venkatesh-setty-2024-livefc} & C & Live audio pipeline; macro-F1 \rep{83.92} against professional fact-checkers on a real debate. \\
+C2 & Saad et al.\ (2026) \citep{saad-etal-2026-algorithmic} & C & Arabic fake-news detection; motivates the multilingual treatment of Section 2.5. \\
+C3 & Kolli et al.\ (2025) \citep{kolli-etal-2025-hybrid} & C & Routing between knowledge graph, language model, and search agent for interpretability. \\
+C4 & Factiverse (2026) \citep{factiverse-2026-live} & C & Commercial live fact-checking; \rep{757} claims in one debate; \rep{14}\,s claim-to-citation. \\
+C5 & Stanzo (2024) \citep{stanzo-2024-live} & C & Open-source live debate checker; streaming transcription, multi-turn extraction, async verification. \\
+\midrule
+D1 & Radford et al.\ (2023) \citep{radford-etal-2023-robust} & D & Whisper: 680k hours of weak supervision, multilingual, offline by design. \\
+D2 & Mach{\'a}{\v c}ek et al.\ (2023) \citep{machacek-etal-2023-turning} & D & LocalAgreement streaming policy; \rep{3.3}\,s delay at \rep{2\%} WER penalty. \\
+D3 & Bevilacqua et al.\ (2024) \citep{bevilacqua-etal-2024-whispy} & D & Levenshtein-agreement live transcription; \rep{0.88--1.66}\,s delay. \\
+D4 & Bruzzone et al.\ (2025) \citep{bruzzone-etal-2025-sink} & D & Buffer merging and model-level parallelisation; \rep{2.4}\,s at five clients. \\
+D5 & Wang et al.\ (2024) \citep{wang-etal-2024-efficient} & D & Edge-optimised streaming; sub-second per-word delay on portable hardware. \\
+D6 & Groq (2025) \citep{groq-2025-speech,groq-2025-limits} & D & Hosted transcription interface and metering model; the constraint derived in Section~\ref{sec:chunking}. \\
+\midrule
+E1 & Elsetohy et al.\ (2025) \citep{elsetohy-etal-2025-arfake} & E & Multi-dialect Arabic speech benchmark; data scarcity and morphology as obstacles. \\
+E2 & Saad et al.\ (2026) \citep{saad-etal-2026-algorithmic} & E & Arabic fake-news detection with transformer embeddings and class weighting. \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+\section{Agent Contracts}
+
+Listing~\ref{lst:contracts} gives the data types exchanged between agents.
+
+\begin{figure}[t]
+\centering
+\begin{lstlisting}[language=PydanticLike]
+class TranscriptSegment:
+    speaker_id: str      # from the connection, not a diariser
+    text: str
+    start: float         # seconds from session start
+    end: float
+    words: list[Word]    # word-level timestamps from the ASR service
+    language: str        # "ar" | "en" | "mixed"
+    is_final: bool
+
+class Claim:
+    id: str
+    text: str            # normalised, self-contained
+    original_text: str   # exact transcript span
+    speaker_id: str
+    timestamp: float
+    claim_type: str      # factual | statistical | causal | comparative
+    confidence: float    # 0-1, gates downstream work
+
+class Evidence:
+    text: str
+    url: str
+    title: str
+    published_at: str | None
+    credibility: float   # 0-1, pre-scored
+    supports: bool       # supports vs. contradicts the claim
+    url_validated: bool  # set by the per-URL validation agent
+
+class VerificationResult:
+    claim_id: str
+    verdict: str         # TRUE | FALSE | MIXED | UNVERIFIABLE | OUTDATED
+    confidence: float
+    evidence: list[Evidence]
+    reasoning: str
+    latency_ms: int
+
+class FactCheckEvent:        # what the /Facts display renders
+    claim_id: str
+    speaker_name: str        # displayed on the broadcast view
+    claim_text: str
+    verdict: str
+    confidence: float
+    evidence: list[Evidence]
+    reasoning: str
+    spoken_at: float
+    delivered_at: float      # latency = delivered_at - spoken_at
+\end{lstlisting}
+\caption{Agent data contracts. Each type is validated at its boundary, so a malformed agent
+output fails at its own stage rather than corrupting downstream state.}
+\label{lst:contracts}
+\end{figure}
+
+\section{Notation for Numeric Status}
+
+Throughout the paper, a numeric value is marked according to its status. A value that is
+\emph{reported} by prior work is cited to the work that reports it; a value that this project
+\emph{sets as a target} carries a dagger. The distinction is load-bearing: a proposal states
+what it aims to achieve, and conflating a target with a measurement would misrepresent the
+state of the work. The thresholds in Table~\ref{tab:eval} are targets; the figures quoted from
+prior work in Sections~\ref{sec:related} and~\ref{sec:budget} are reported values, and the
+derived quantities in Equations~\ref{eq:chunk-a}--\ref{eq:chunk-b} and Table~\ref{tab:latency} follow from cited
+service limits.
+
+% acl.sty already sets \bibliographystyle{acl_natbib} internally (line 195 of
+% acl.sty); re-issuing it here would produce a duplicate \bibstyle in the
+% .aux file and makes BibTeX abort.  Only \bibliography is given here.
+\bibliography{references}
+
+\end{document}
