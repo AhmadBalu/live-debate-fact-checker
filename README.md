@@ -1,5 +1,19 @@
 # Live Debate Fact-Checker — Multi-Agent Orchestrator
 
+## Run the verification experiment
+
+Phase 2 evaluates the pretrained `openai/gpt-oss-20b` verifier on AVeriTeC claims. From the repository root, show one saved prediction and then score the saved runs against the human labels:
+
+```sh
+python3 phase2/src/demo.py
+python3 -m pip install numpy
+python3 phase2/src/evaluate.py
+```
+
+The example shows the claim, its annotated evidence, the model verdict and the human verdict. Use `--id dev-0001` to inspect another example. For API inference, set `OPENROUTER_API_KEY` in your environment and run `python3 phase2/src/demo.py --live`. The client identifies cached responses. Keep the key private.
+
+The single verifier scored 70.6% accuracy with human-selected evidence and 49.6% on the 496 parseable claim-only responses. These results measure text verification. [Experiment code](phase2/src/conditions.py) · [Recorded metrics](phase2/out/metrics.json) · [Playable debate UI](https://github.com/AhmadBalu/live-debate-factchecker-app)
+
 ## Project Overview
 Real-time fact-checking system for live debates using a multi-agent architecture. Processes streaming audio → transcription → claim extraction → verification → verdict delivery.
 
